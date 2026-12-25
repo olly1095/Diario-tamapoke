@@ -22,7 +22,7 @@ function leggiFoto(ds,dq,dd,dz){
   const p={...bandiere(u8(1)),sp:ds.getInt16(2,true),form:u8(4),cibo:u8(5),gioia:u8(6),energia:u8(7),igiene:u8(8),
     peso:u8(10),legame:u8(11),sviste:u8(12),evoluzioni:u8(13),lv:u16(14),exp:u32(16),eta:u32(20),geni:six(ds,24),allen:six(ds,30),
     nick:testo(ds,36,12),ps:u16(48),psMax:u16(50),medaglie:u32(52),medTot:u16(56),serie:u16(58),serieMax:u16(60),
-    vittorie:u32(62),catture:u16(66),regione:u8(68),palestre:Array.from({length:9},(_,i)=>u8(70+i)),fw:testo(ds,84,8)};
+    vittorie:u32(62),catture:u16(66),regione:u8(68),palestre:Array.from({length:9},(_,i)=>u8(70+i)),fw:testo(ds,84,7),ble:u8(79),bleKb:u8(91)};
   const squadra=[];
   for(let i=0;i<6;i++){const o=2+i*28,sp=dq.getInt16(o,true);if(sp<1)continue;
     squadra.push({posto:i,...bandiere(dq.getUint8(o+14)),sp,lv:dq.getUint16(o+2,true),exp:dq.getUint32(o+4,true),geni:six(dq,o+8),form:dq.getUint8(o+15),nick:testo(dq,o+16,12),titolare:i===dq.getUint8(1)})}

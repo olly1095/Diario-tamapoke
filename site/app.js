@@ -43,25 +43,35 @@ function aggiornaStato(){
 }
 
 // ---------- Bluetooth
+const VERSIONE='7';
+let passi=[];
+const passo=t=>{passi.push(new Date().toLocaleTimeString('it-IT')+' '+t);passi=passi.slice(-12);const d=$('#passi');if(d)d.textContent=passi.join('\n')};
+const entro=(p,ms,t)=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(Error('tempo scaduto: '+t)),ms))]);
 async function collega(){
+  if($('#collega').disabled){avvisa('Sto già provando a collegarmi, aspetta qualche secondo.');return}
+  passo('Pulsante premuto');
   if(!chrs)avvisa('');
-  if(!navigator.bluetooth){avvisa(/iPhone|iPad/.test(navigator.userAgent)?'Su iPhone e iPad i browser non possono usare il Bluetooth: qui funziona solo internet.':'Questo browser non può usare il Bluetooth. Apri l\u2019app con Google Chrome: Firefox, Brave e i browser dentro altre app non vanno bene.');return}
+  if(!navigator.bluetooth){passo('Il browser non offre il Bluetooth');avvisa(/iPhone|iPad/.test(navigator.userAgent)?'Su iPhone e iPad i browser non possono usare il Bluetooth: qui funziona solo internet.':'Questo browser non può usare il Bluetooth. Apri l\u2019app con Google Chrome: Firefox, Brave e i browser dentro altre app non vanno bene.');return}
   const b=$('#collega');b.disabled=true;
   try{
     if(!chrs){
       if(!disp){
-        disp=await navigator.bluetooth.requestDevice({filters:[{services:[SVC]}]});
+        passo('Chiedo l’elenco dei dispositivi');
+        disp=await navigator.bluetooth.requestDevice({filters:[{services:[SVC]},{namePrefix:'TamaPoke'}],optionalServices:[SVC]});
+        passo('Scelto: '+(disp.name||'senza nome'));
         disp.addEventListener('gattserverdisconnected',()=>{chrs=null;canali=null;clearInterval(timer);aggiornaStato()});
       }
       $('#stato').textContent='Mi collego…';
-      const s=await(await disp.gatt.connect()).getPrimaryService(SVC);
+      const srv=await entro(disp.gatt.connect(),25000,'collegamento');passo('Collegato');
+      const s=await entro(srv.getPrimaryService(SVC),15000,'servizio');passo('Servizio trovato');
       const c=[];for(const u of CHR)c.push(await s.getCharacteristic(u));
       chrs=c;canali=null;chOgg=await s.getCharacteristic(SVC.replace('0001-','0008-')).catch(()=>null);
       try{const f=[];for(const u of CHF)f.push(await s.getCharacteristic(u));await f[2].startNotifications();canali=f}catch{}   // firmware senza istantanee
       clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)leggi().then(prendiRicordi).catch(()=>{})},30000);
     }
-    await leggi();prendiRicordi();
+    await entro(leggi(),20000,'lettura');passo('Dati letti');prendiRicordi();
   }catch(e){
+    passo('Errore: '+e.name+', '+e.message);
     if(e.name==='NotFoundError'||e.name==='SecurityError'||e.name==='NotAllowedError'||e.name==='NotSupportedError'){
       disp=null;const m=e.message||'';
       avvisa(/cancel/i.test(m)?'Nessun dispositivo scelto. Se TamaPoke non era nell\u2019elenco, accendi il suo schermo, aspetta una decina di secondi e riprova.'
@@ -69,8 +79,8 @@ async function collega(){
         :/permission|denied|scan|location/i.test(m)?'Android non permette a Chrome di cercare dispositivi. Vai in Impostazioni > App > Chrome > Autorizzazioni, consenti Dispositivi vicini e Posizione, poi riprova.'
         :'Chrome ha bloccato il Bluetooth. Dettagli: '+(m||e.name));
     }
-    else{if(disp?.gatt.connected)disp.gatt.disconnect();disp=null;chrs=null;
-      avvisa(/firmware|incompleti/.test(e.message)?e.message:'Collegamento non riuscito. Accendi lo schermo del TamaPoke, aspetta una decina di secondi, avvicina il telefono e riprova.')}
+    else{try{disp?.gatt.disconnect()}catch{}disp=null;chrs=null;
+      avvisa(/firmware|incompleti/.test(e.message)?e.message:'Collegamento non riuscito. Accendi lo schermo del TamaPoke, aspetta una decina di secondi, avvicina il telefono e riprova. Se continua, apri la diagnosi nel Diario.')}
   }finally{b.disabled=false;aggiornaStato()}
 }
 // ---------- istantanee
@@ -226,6 +236,13 @@ function vediRicordo(k){
   d.innerHTML=`<button class="chiudi" data-a="chiudi" aria-label="Chiudi">×</button><div class="oblo"><img src="${v.url}" alt="Istantanea dello schermo del TamaPoke"></div><h2 class="centro">${v.sp?esc(NOMI[v.sp-1]):'Uovo'}${v.lv?', Lv. '+v.lv:''}</h2><p class="quieto centro">${new Date(v.t).toLocaleString('it-IT',{day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'})}</p><div class="gruppo centro">${v.sp?`<button class="primario" data-a="usa" data-k="${k}">Usa nella figurina</button>`:''}<button class="secondario" data-a="condividi" data-k="${k}">Condividi</button><button class="secondario" data-a="butta" data-k="${k}">Elimina</button></div>`;
   if(!d.open)d.showModal();d.scrollTop=0;
 }
+function diagnosi(){
+  const p=db.foto.p,vecchio=!('ble'in p)||!/^1\.67\.([7-9]|\d\d)/.test(p.fw),kb=p.bleKb?` (${p.bleKb} KB liberi)`:'';
+  return riga('App',VERSIONE)+riga('Bluetooth nel browser',navigator.bluetooth?'Disponibile':'Non disponibile')+'<div class="riga"><span>Bluetooth del telefono</span><span id="radio">…</span></div>'
+    +riga('Firmware',esc(p.fw)||'?')+riga('Bluetooth del TamaPoke',vecchio?'Serve la 1.67.7 per saperlo':['Non ancora provato','Acceso','Spento: poca memoria','Errore di avvio','Errore del servizio','Errore di annuncio'][p.ble]+kb)
+    +`<p class="quieto">Ultimi tentativi</p><pre id="passi">${esc(passi.join('\n'))||'Nessuno: premi Leggi via Bluetooth.'}</pre>`;
+}
+function guardaRadio(){const f=t=>{const e=$('#radio');if(e)e.textContent=t};if(!navigator.bluetooth?.getAvailability)return f('Non verificabile');navigator.bluetooth.getAvailability().then(x=>f(x?'Acceso':'Spento'),()=>f('Non verificabile'))}
 function diario(){
   const l=[...db.allevati].sort((a,b)=>b.titolare-a.titolare||b.inSquadra-a.inSquadra||b.visto-a.visto);
   const gg=Object.entries(db.giorni).sort((a,b)=>a[0]<b[0]?-1:1).map(([k,v])=>[new Date(k+'T12:00').getTime(),v[0]]);
@@ -234,6 +251,7 @@ function diario(){
   const rullino=`<h2 class="primo">Istantanee</h2>${foto.length?`<div class="rullino">${foto.slice(0,60).map(tondo).join('')}</div>`:'<p class="quieto">Il TamaPoke scatta da solo quando registra una specie nuova. Puoi anche scattare tu.</p>'}<div class="gruppo"><button class="secondario" data-a="scatta">Scatta adesso</button></div>`;
   return `${rullino}${gg.length>1?`<h2>L’album cresce</h2><div class="foglio">${curva(gg,[],'Figurine')}</div>`:''}<h2>I tuoi Pokémon</h2>${l.map((a,i)=>`<details class="all" style="--t:${tinta(a.sp)};--i:${Math.min(i,12)}"><summary>${figurina(a.sp,{tag:'span',shiny:a.shiny,form:a.form})}<span class="chi"><b>${esc(a.nick||nome(a.sp,a.form))}${segni(a)}</b><small>${a.titolare?'Con te adesso':a.inSquadra?'In squadra':'Fuori squadra, visto il '+giorno(a.visto)}</small></span><span class="lvl">Lv. ${a.lv.at(-1)[1]}</span></summary>${curva(a.lv,a.ev.filter(e=>e[1]==='evo').map(e=>[e[0],e[3]]),'Livello')}<ol>${a.ev.map(ev).join('')}</ol></details>`).join('')||'<p>Il primo Pokémon comparirà quando l’uovo si schiude.</p>'}
   <h2>Collegamento</h2><p class="quieto">${rete?'Internet attivo: vedi i progressi anche lontano dal TamaPoke.':'Solo Bluetooth. Per vedere i progressi anche fuori casa, <a href="internet/">configura internet dal computer</a>.'}</p><div class="gruppo"><button class="secondario" data-a="collega">Leggi via Bluetooth</button>${rete?'<button class="secondario" data-a="scollega">Togli internet</button>':''}</div>
+  <details class="foglio diagnosi"><summary>Diagnosi Bluetooth</summary>${diagnosi()}</details>
   <h2>Copia di sicurezza</h2><p class="quieto">La storia e le foto sono solo su questo telefono. Esportale prima di cambiarlo o di cancellare i dati di Chrome.</p><div class="gruppo"><button class="secondario" data-a="esporta">Esporta</button><button class="secondario" data-a="importa">Importa</button></div><p class="quieto" style="margin-top:20px">Firmware ${esc(db.foto.p.fw)||'sconosciuto'}</p>`;
 }
 
@@ -241,10 +259,12 @@ const calmo=matchMedia('(prefers-reduced-motion:reduce)');
 function disegna(entra=false){
   document.querySelectorAll('nav button').forEach(b=>b.dataset.v===vista?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
   const p=db.foto?.p;document.documentElement.style.setProperty('--tinta',p&&!p.uovo?tinta(p.sp):TINTA[10]);
+  const diag=!entra&&$('.diagnosi')?.open;
   const aperti=[...document.querySelectorAll('.all')].map(d=>d.open),px=$('.pagine')?.scrollLeft;
   if(!filtro.r&&db.foto)filtro.r=String((db.foto.p.regione||0)+1);
   const v=$('#vista');v.classList.toggle('entra',entra);
   v.innerHTML=(esempio?'<div class="gruppo prova"><button class="secondario" data-a="bustina">Apri una bustina</button><button class="secondario" data-a="fine">Esci dall’esempio</button></div>':'')+(db.foto?{oggi,dex,zaino,medaglie,diario}[vista]():vuotoHtml());
+  if(vista==='diario'&&db.foto){guardaRadio();if(diag)$('.diagnosi').open=true}
   if(!entra)document.querySelectorAll('.all').forEach((d,i)=>{if(aperti[i])d.open=true});
   const pg=$('.pagine');if(pg){if(px!=null&&!entra)pg.scrollLeft=px;else{const c=pg.querySelector('[aria-pressed=true]');if(c)pg.scrollLeft=c.offsetLeft-60}}
   if(entra&&!calmo.matches)document.querySelectorAll('#vista [data-n]').forEach(contaSu);
