@@ -4,6 +4,7 @@
 @media(prefers-color-scheme:dark){:root{--fondo:#15122f;--carta:#231f4a;--testo:#f0eeff;--quieto:#b1add8;--linea:#454080;--prim:#ffd34d;--su:#1f1a4d;--pista:#39346b;--ok:#6fd9b5;--male:#ff9a8f;--bordo:#f2f1fb;--ombra:0 2px 7px #0008}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
+html{overflow-x:clip}
 body{margin:0;background:var(--fondo);color:var(--testo);font:500 16px/1.45 Bricolage,system-ui,sans-serif;padding-bottom:calc(92px + env(safe-area-inset-bottom));overflow-x:hidden}
 h1,h2,h3,.gigante,.num{font-family:Lilita,Bricolage,sans-serif;font-weight:400;line-height:1.08;margin:0}
 p{margin:0}

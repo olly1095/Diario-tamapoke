@@ -30,6 +30,10 @@ Quando si registra una specie nuova il TamaPoke fotografa il proprio schermo e s
 - **Non selezionare "Erase device"**: cancella la partita.
 - Per tornare indietro, installa il file `atualizacao.bin` ufficiale all'indirizzo `0x10000`, come spiega il manuale di TamaPoke.
 
+## Aggiornamenti
+
+Dalla 1.67.6 il TamaPoke cerca le versioni nuove su questo sito (`installa/ota/ota.txt`), non più sul progetto originale. Si installano dalla schermata Wi-Fi del gioco.
+
 ## Come funziona
 
 - Il Bluetooth si accende circa 8 secondi dopo lo schermo e si spegne 30 secondi dopo che lo schermo si è spento, se nessun telefono è collegato. Il Wi-Fi ha sempre la precedenza.

@@ -176,7 +176,7 @@ function oggi(){
 }
 
 // ---------- zaino
-const TASCHE=[['Da tenere',0],['Lotta',1],['Ball',2],['Pietre',3],['Chiave',4]];
+const TASCHE=[['Tenere',0],['Lotta',1],['Ball',2],['Pietre',3],['Chiave',4]];
 const DISEGNO=['M8 4a4 4 0 0 1 8 0l1 3h2a1 1 0 0 1 1 1l1 13H3L4 8a1 1 0 0 1 1-1h2Zm2 3h4l-.6-3a1.500 1.500 0 0 0-2.800 0Z','M9 2h6v3l-1 1v3l4 7a4 4 0 0 1-3.500 6h-5A4 4 0 0 1 6 16l4-7V6L9 5Zm1 11-2 4a2 2 0 0 0 1.500 3h5a2 2 0 0 0 1.500-3l-2-4Z','M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18Zm-3 4a7 7 0 0 0-3 5h2.500a5 5 0 0 1 2-3.500Z','M7 3h10l5 7-10 12L2 10Zm1.500 2L6 9h4Zm7 0L14 9h4ZM9 11l3 7 3-7Z','M8 6a6 6 0 1 1-1 11.900A6 6 0 0 1 8 6Zm0 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm5 0h9v4h-2v3h-3v-3h-4Z'];
 const icona=t=>`<svg class="sim" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="${DISEGNO[t]}"/></svg>`;
 function zaino(){
