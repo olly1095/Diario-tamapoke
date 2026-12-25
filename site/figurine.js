@@ -23,9 +23,9 @@ const simbolo=t=>`<svg class="sim" aria-hidden="true"><use href="#t${t}"/></svg>
 
 // Foto scelte dalla persona, una per specie, solo su questo telefono.
 const foto=new Map();
-const dbFoto=new Promise((ok,no)=>{try{const r=indexedDB.open('diario-foto',1);r.onupgradeneeded=()=>r.result.createObjectStore('f');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}catch(e){no(e)}});
+const dbFoto=new Promise((ok,no)=>{try{const r=indexedDB.open('diario-foto',2);r.onupgradeneeded=()=>{for(const n of['f','r'])if(!r.result.objectStoreNames.contains(n))r.result.createObjectStore(n)};r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}catch(e){no(e)}});
 dbFoto.catch(()=>{});
-const conFoto=async(modo,f)=>{const d=await dbFoto;return new Promise((ok,no)=>{const t=d.transaction('f',modo),r=f(t.objectStore('f'));t.oncomplete=()=>ok(r?.result);t.onerror=()=>no(t.error)})};
+const conFoto=async(modo,f,dove='f')=>{const d=await dbFoto;return new Promise((ok,no)=>{const t=d.transaction(dove,modo),r=f(t.objectStore(dove));t.oncomplete=()=>ok(r?.result);t.onerror=()=>no(t.error)})};
 function mostraFoto(sp,blob){if(foto.has(sp))URL.revokeObjectURL(foto.get(sp).url);if(blob)foto.set(sp,{blob,url:URL.createObjectURL(blob)});else foto.delete(sp)}
 async function caricaFoto(){try{const d=await dbFoto;await new Promise(ok=>{const c=d.transaction('f').objectStore('f').openCursor();c.onsuccess=()=>{const x=c.result;if(!x)return ok();mostraFoto(x.key,x.value);x.continue()};c.onerror=ok})}catch{}}
 async function salvaFoto(sp,file){
@@ -34,6 +34,14 @@ async function salvaFoto(sp,file){
   const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.85));
   await conFoto('readwrite',s=>s.put(blob,sp));mostraFoto(sp,blob);
 }
+// Istantanee del TamaPoke: chiave id-ora, uguale via Bluetooth e internet.
+// Una cancellata resta come segnaposto, cosi' non torna alla lettura dopo.
+const ricordi=new Map();
+function tieni(k,v){const x=ricordi.get(k);if(x?.url)URL.revokeObjectURL(x.url);ricordi.set(k,v.via?v:{...v,url:URL.createObjectURL(v.blob)})}
+async function aggiungiRicordo(k,v){await conFoto('readwrite',s=>s.put(v,k),'r');tieni(k,v)}
+async function caricaRicordi(){try{const d=await dbFoto;await new Promise(ok=>{const c=d.transaction('r').objectStore('r').openCursor();c.onsuccess=()=>{const x=c.result;if(!x)return ok();if(!ricordi.has(x.key))tieni(x.key,x.value);x.continue()};c.onerror=ok})}catch{}}
+const vivi=()=>[...ricordi].filter(([,v])=>!v.via).sort((a,b)=>b[1].t-a[1].t);
+
 async function togliFoto(sp){await conFoto('readwrite',s=>s.delete(sp));mostraFoto(sp)}
 
 // Il fondo cambia con il numero: ogni figurina ha un disegno suo, sempre uguale.

@@ -155,6 +155,16 @@ input,select{min-height:48px;border:2px solid var(--linea);border-radius:14px;ba
 .all ol{list-style:none;margin:0;padding:0 0 4px}
 .all ol li{display:flex;gap:12px;padding:7px 0;border-top:1px solid var(--linea)}
 .all time{flex:0 0 78px;color:var(--quieto);font-size:14px}
+/* istantanee: tonde come lo schermo */
+.rullino{display:flex;gap:14px;overflow-x:auto;margin:0 -18px;padding:6px 18px 12px;scrollbar-width:none}
+.ricordo{flex:0 0 112px;border:0;background:none;padding:0;text-align:center}
+.ricordo img{display:block;width:112px;height:112px;border-radius:50%;border:5px solid var(--bordo);box-shadow:var(--ombra);background:#000;margin-bottom:7px;transition:transform .25s var(--molla)}
+.ricordo:active img{transform:scale(1.07) rotate(4deg)}
+.ricordo b{display:block;font-size:14.500px;line-height:1.15;overflow-wrap:anywhere}
+.ricordo small{font-size:12.500px;color:var(--quieto)}
+.entra .ricordo{animation:scorre .45s ease-out backwards}
+.oblo{width:min(80vw,320px);aspect-ratio:1;margin:26px auto 18px;border-radius:50%;padding:10px;background:var(--bordo);box-shadow:0 14px 34px #1f1a4d4d}
+.oblo img{display:block;width:100%;height:100%;border-radius:50%;background:#000}
 dialog{border:0;color:var(--testo);max-width:none;max-height:none}
 dialog::backdrop{background:#0d0a26c4}
 #scheda{width:min(100%,520px);max-height:92dvh;margin:auto auto 0;border-radius:26px 26px 0 0;background:var(--fondo);padding:22px 18px calc(26px + env(safe-area-inset-bottom));overflow-y:auto;overflow-x:hidden}

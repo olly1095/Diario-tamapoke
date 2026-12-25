@@ -27,7 +27,7 @@ function leggiFoto(ds,dq,dd){
   for(let i=0;i<6;i++){const o=2+i*28,sp=dq.getInt16(o,true);if(sp<1)continue;
     squadra.push({...bandiere(dq.getUint8(o+14)),sp,lv:dq.getUint16(o+2,true),exp:dq.getUint32(o+4,true),geni:six(dq,o+8),form:dq.getUint8(o+15),nick:testo(dq,o+16,12),titolare:i===dq.getUint8(1)})}
   const arr=o=>Array.from(new Uint8Array(dd.buffer,dd.byteOffset+o,129));
-  return{p,squadra,reg:arr(0),shiny:arr(129),visti:arr(258)};
+  return{p,squadra,ora:ds.getUint32(80,true),reg:arr(0),shiny:arr(129),visti:arr(258)};
 }
 const conta=a=>{let n=0;for(let i=1;i<=1025;i++)if(bit(a,i))n++;return n};
 const vuoto=()=>({v:1,foto:null,quando:0,dexData:{},shinyData:{},medData:{},allevati:[],giorni:{}});

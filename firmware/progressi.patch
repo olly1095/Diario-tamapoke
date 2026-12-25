@@ -38,7 +38,7 @@ index eed0755..8beb291 100644
      String q = line.substring(6);
 diff --git a/progressi_ble.cpp b/progressi_ble.cpp
 new file mode 100644
-index 0000000..8309f05
+index 0000000..8d515a7
 --- /dev/null
 +++ b/progressi_ble.cpp
 @@ -0,0 +1,289 @@
@@ -226,7 +226,7 @@ index 0000000..8309f05
 +
 +static bool accendi() {
 +  size_t libera = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-+  if (libera < 90000) {   // meglio niente app che un gioco che si blocca
++  if (libera < 80000) {   // meglio niente app che un gioco che si blocca
 +    Serial.printf("[progressi] memoria scarsa (%u): Bluetooth spento\n", (unsigned)libera);
 +    return false;
 +  }

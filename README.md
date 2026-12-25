@@ -1,6 +1,6 @@
 # Diario TamaPoke
 
-App per Android che legge i progressi di un TamaPoke (Precious Edition 1.67) via Bluetooth o internet, più il firmware modificato che glieli invia. L'app può solo leggere: non cambia nulla nella partita.
+App per Android che legge i progressi di un TamaPoke (Precious Edition 1.67) via Bluetooth o internet, più il firmware modificato che glieli invia. L'app non cambia nulla nella partita: può solo leggere e chiedere un'istantanea.
 
 ## Pubblicarlo
 
@@ -19,6 +19,10 @@ Avrai due indirizzi:
 La pagina `internet/` guida nella configurazione: crea un piccolo server Cloudflare (cartella `server`), collega il TamaPoke via USB e mostra un codice QR per il telefono. Il TamaPoke invia i progressi dal Wi-Fi ogni 15 minuti sotto carica e ogni 30 a batteria.
 
 La chiave di scrittura resta nel TamaPoke; il QR contiene solo quella di lettura. Non pubblicarlo: chi lo ha vede i tuoi progressi.
+
+## Istantanee
+
+Quando si registra una specie nuova il TamaPoke fotografa il proprio schermo e salva l'immagine sulla scheda SD, in `/diario`. Le foto passano al telefono via Bluetooth o tramite il server personale, dove scadono dopo 180 giorni. Sono schermate della propria partita, per uso personale: questo repository non contiene né distribuisce immagini di gioco.
 
 ## Prima di installare il firmware
 
