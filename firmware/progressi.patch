@@ -1,33 +1,45 @@
 diff --git a/TamaPoke.ino b/TamaPoke.ino
-index eed0755..22b392b 100644
+index eed0755..61db9d2 100644
 --- a/TamaPoke.ino
 +++ b/TamaPoke.ino
-@@ -26,6 +26,9 @@
+@@ -26,6 +26,10 @@
  #include "pet.h"
  #include "troca.h"
  #include "troca_radio.h"
 +#ifdef ESP_PLATFORM
 +#include "progressi_ble.h"
++#include "progressi_net.h"
 +#endif
  #include "rede.h"        // leva 85: Wi-Fi da casa so para acertar o relogio
  #include "atualiza.h"    // leva 86: atualizar pelo Wi-Fi (firmware + cartao)
  #include "duelo.h"
-@@ -858,6 +861,9 @@ void loop() {
+@@ -858,6 +862,10 @@ void loop() {
    pet.quizTick(millis());
    battleTick();  // avanza las fases del combate, si hay uno abierto
    trocaLoop();   // a troca entre placas (so faz algo com a tela aberta)
 +#ifdef ESP_PLATFORM
 +  progressiTick(now, !screenOff, FW_VERSION);  // progressi per l'app, via Bluetooth
++  progressiNetTick(now, !bt.open && !trocaOpen, FW_VERSION);  // e via internet
 +#endif
    redeLoop(now); // o Wi-Fi: acerta o relogio uma vez por dia (rede_ui.ino)
  
    // O retrato do bicho que esta na tela, trazido AQUI e nao no
+@@ -1194,6 +1202,9 @@ void handleSerial() {
+   if (line.length() == 0) return;
+   if (sdSerialCommand(line)) return;
+   if (usbMscSerialCommand(line)) return;
++#ifdef ESP_PLATFORM
++  if (progressiNetSerial(line)) return;
++#endif
+ 
+   if (line.startsWith("GESTOS")) {
+     String q = line.substring(6);
 diff --git a/progressi_ble.cpp b/progressi_ble.cpp
 new file mode 100644
-index 0000000..8ce5109
+index 0000000..f8273ae
 --- /dev/null
 +++ b/progressi_ble.cpp
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,193 @@
 +#include "progressi_ble.h"
 +
 +#include <Arduino.h>
@@ -44,6 +56,7 @@ index 0000000..8ce5109
 +#include "atualiza.h"
 +#include "pet.h"
 +#include "progressi_dati.h"
++#include "progressi_net.h"
 +#include "rede.h"
 +#include "rtcbat.h"
 +#include "troca_radio.h"
@@ -173,7 +186,16 @@ index 0000000..8ce5109
 +  return true;
 +}
 +
++static void spegni();
++
++bool progressiCollegato() { return sAcceso && sCollegato; }
++
 +void progressiLibera() {
++  progressiNetCede();   // chi chiama sta per usare il Wi-Fi: l'invio si fa da parte
++  spegni();
++}
++
++static void spegni() {
 +  sLiberoDa = 0;
 +  if (!sAcceso) return;
 +  BLEDevice::stopAdvertising();
@@ -191,10 +213,10 @@ index 0000000..8ce5109
 +void progressiTick(uint32_t ora, bool schermoAcceso, const char *fw) {
 +  if (schermoAcceso) sSchermoVisto = ora;
 +  bool wifi = redeOcupada() || radioLigado() || atuTrabalhando() || WiFi.getMode() != WIFI_OFF;
-+  if (wifi) { progressiLibera(); return; }
++  if (wifi) { spegni(); return; }
 +
 +  if (sAcceso) {
-+    if (!sCollegato && ora - sSchermoVisto > 30000) { progressiLibera(); return; }
++    if (!sCollegato && ora - sSchermoVisto > 30000) { spegni(); return; }
 +    if (sAnnuncia && !sCollegato) annuncia();
 +    if (ora - sFoto > 5000 && millis() - sUltimaLettura > 3000) {
 +      sFoto = ora;
@@ -213,10 +235,10 @@ index 0000000..8ce5109
 +}
 diff --git a/progressi_ble.h b/progressi_ble.h
 new file mode 100644
-index 0000000..d1007fe
+index 0000000..aa6c089
 --- /dev/null
 +++ b/progressi_ble.h
-@@ -0,0 +1,10 @@
+@@ -0,0 +1,11 @@
 +#pragma once
 +// Invio dei progressi al telefono, via Bluetooth LE. SOLO LETTURA: non esiste
 +// nessuna caratteristica scrivibile, quindi l'app non puo' cambiare la partita.
@@ -225,6 +247,7 @@ index 0000000..d1007fe
 +// Wi-Fi e' libero: ora, aggiornamenti e scambi hanno sempre la precedenza.
 +#include <stdint.h>
 +
++bool progressiCollegato();   // un telefono sta usando il Bluetooth
 +void progressiTick(uint32_t ora, bool schermoAcceso, const char *fw);  // nel loop()
 +void progressiLibera();   // spegne subito: da chiamare PRIMA di accendere il Wi-Fi
 diff --git a/progressi_dati.cpp b/progressi_dati.cpp
@@ -345,6 +368,203 @@ index 0000000..6b2cfae
 +void progressiStato(const Pet &p, uint32_t epoch, const char *fw, uint8_t out[PROG_STATO_LEN]);
 +void progressiSquadra(const Pet &p, uint8_t out[PROG_SQUADRA_LEN]);
 +void progressiDex(const Pet &p, uint8_t out[PROG_DEX_LEN]);
+diff --git a/progressi_net.cpp b/progressi_net.cpp
+new file mode 100644
+index 0000000..d3fc7c4
+--- /dev/null
++++ b/progressi_net.cpp
+@@ -0,0 +1,173 @@
++#include "progressi_net.h"
++
++#include <HTTPClient.h>
++#include <NetworkClientSecure.h>
++#include <Preferences.h>
++#include <WiFi.h>
++
++#include "atualiza.h"
++#include "pet.h"
++#include "progressi_ble.h"
++#include "progressi_dati.h"
++#include "rede.h"
++#include "rtcbat.h"
++#include "sha256.h"
++#include "troca_radio.h"
++
++extern Pet pet;
++extern const uint8_t crtDiarioIni[] asm("_binary_x509_crt_bundle_start");
++extern const uint8_t crtDiarioFim[] asm("_binary_x509_crt_bundle_end");
++
++#define OGNI_USB_MS (15UL * 60000)
++#define OGNI_BAT_MS (30UL * 60000)
++#define RIPROVA_MS (10UL * 60000)
++#define PRIMO_MS 90000UL   // all'avvio la precedenza va all'ora
++
++enum Fase : uint8_t { FERMO, CONNETTE, INVIA };
++static Fase fase = FERMO;
++static bool caricato = false, ceduto = false, subito = false;
++static uint32_t prossimo = PRIMO_MS;
++static volatile bool finito = false;
++static volatile int esito = 0;
++static int ultimoEsito = 0;
++static char url[129] = "", chiave[65] = "";
++// copie per il task: SET o OFF durante un invio non le toccano
++static char tUrl[129], tChiave[65];
++static uint8_t corpo[PROG_STATO_LEN + PROG_SQUADRA_LEN + PROG_DEX_LEN];
++
++static void carica() {
++  if (caricato) return;
++  caricato = true;
++  Preferences p;
++  if (!p.begin("diario", true)) return;
++  if (p.isKey("url")) p.getString("url", url, sizeof(url));
++  if (p.isKey("k")) p.getString("k", chiave, sizeof(chiave));
++  p.end();
++  if (strlen(chiave) != 64) url[0] = 0;
++}
++
++static void invia(void *) {
++  int c = -1;
++  {   // blocco proprio: vTaskDelete non torna e i distruttori devono girare
++    NetworkClientSecure cli;
++    cli.setCACertBundle(crtDiarioIni, (size_t)(crtDiarioFim - crtDiarioIni));
++    HTTPClient http;
++    http.setTimeout(15000);
++    http.setConnectTimeout(15000);
++    http.setReuse(false);
++    if (http.begin(cli, tUrl)) {
++      http.addHeader("Content-Type", "application/octet-stream");
++      http.addHeader("Authorization", String("Bearer ") + tChiave);
++      c = http.PUT(corpo, sizeof(corpo));
++      http.end();
++    }
++    cli.stop();
++  }
++  esito = c;
++  finito = true;
++  vTaskDelete(nullptr);
++}
++
++static void chiudi(uint32_t ora, int e) {
++  if (!ceduto) redeDesligaSta();   // se la radio e' di altri non si tocca
++  ceduto = false;
++  fase = FERMO;
++  ultimoEsito = e;
++  prossimo = ora + (e == 200 ? (usbPresent() ? OGNI_USB_MS : OGNI_BAT_MS) : RIPROVA_MS);
++  Serial.printf("[diario] %s (%d)\n", e == 200 ? "inviato" : "invio non riuscito", e);
++}
++
++void progressiNetCede() {
++  if (fase != FERMO) ceduto = true;
++}
++
++void progressiNetTick(uint32_t ora, bool libero, const char *fw) {
++  if (fase == INVIA) {
++    if (finito) chiudi(ora, esito);
++    return;
++  }
++  if (fase == CONNETTE) {
++    if (ceduto) { chiudi(ora, -20); return; }
++    int8_t s = redeStaEstado();
++    if (s < 0) { chiudi(ora, -10 + s); return; }
++    if (s == 0) return;
++    progressiStato(pet, rtcEpoch(), fw, corpo);
++    progressiSquadra(pet, corpo + PROG_STATO_LEN);
++    progressiDex(pet, corpo + PROG_STATO_LEN + PROG_SQUADRA_LEN);
++    memcpy(tUrl, url, sizeof(url));
++    memcpy(tChiave, chiave, sizeof(chiave));
++    finito = false;
++    // il TLS da solo usa circa 8 KB di pila
++    if (xTaskCreatePinnedToCore(invia, "diario", 14336, nullptr, 1, nullptr, 0) != pdPASS)
++      chiudi(ora, -30);
++    else
++      fase = INVIA;
++    return;
++  }
++
++  carica();
++  if (!url[0] || !redeTemRede() || !libero) return;
++  if (!subito && (int32_t)(ora - prossimo) < 0) return;
++  if (redeOcupada() || radioLigado() || atuTrabalhando() || WiFi.getMode() != WIFI_OFF) return;
++  if (progressiCollegato()) return;   // il telefono sta gia' leggendo via Bluetooth
++  int pc = batPercent();
++  if (!subito && pc >= 0 && pc < 15 && !batCharging()) { prossimo = ora + OGNI_BAT_MS; return; }
++  subito = false;
++  if (!redeLigaSta()) { prossimo = ora + RIPROVA_MS; return; }
++  ceduto = false;
++  fase = CONNETTE;
++}
++
++bool progressiNetSerial(const String &riga) {
++  if (!riga.startsWith("DIARIO")) return false;
++  carica();
++  String a = riga.substring(6);
++  a.trim();
++  if (a.startsWith("SET ")) {
++    a = a.substring(4);
++    a.trim();
++    int sp = a.indexOf(' ');
++    String u = sp > 0 ? a.substring(0, sp) : "", k = sp > 0 ? a.substring(sp + 1) : "";
++    k.trim();
++    bool ok = u.startsWith("https://") && u.length() <= 128 && k.length() == 64;
++    for (unsigned i = 0; ok && i < k.length(); i++) ok = isxdigit((unsigned char)k[i]);
++    if (!ok) {
++      Serial.println("ERRORE: DIARIO SET <https://...> <64 cifre hex>");
++      Serial.println("DONE");
++      return true;
++    }
++    k.toLowerCase();
++    Preferences p;
++    bool scritto = p.begin("diario", false) && p.putString("url", u) && p.putString("k", k);
++    p.end();
++    if (!scritto) {
++      Serial.println("ERRORE: salvataggio non riuscito");
++      Serial.println("DONE");
++      return true;
++    }
++    strlcpy(url, u.c_str(), sizeof(url));
++    strlcpy(chiave, k.c_str(), sizeof(chiave));
++    subito = true;
++  } else if (a == "OFF") {
++    Preferences p;
++    if (p.begin("diario", false)) p.clear();
++    p.end();
++    url[0] = chiave[0] = 0;
++  } else if (a == "ORA") {
++    subito = true;
++  }
++  // "lettura" e' lo SHA-256 della chiave: con quello si legge ma non si scrive
++  char r[65] = "-";
++  if (url[0]) {
++    Sha256 s;
++    uint8_t d[32];
++    s.inicia();
++    s.soma((const uint8_t *)chiave, 64);
++    s.fim(d);
++    sha256Hex(d, r);
++  }
++  Serial.printf("diario url=%s lettura=%s wifi=%d esito=%d\n", url[0] ? url : "-", r,
++                (int)redeTemRede(), ultimoEsito);
++  Serial.println("DONE");
++  return true;
++}
+diff --git a/progressi_net.h b/progressi_net.h
+new file mode 100644
+index 0000000..8b356bd
+--- /dev/null
++++ b/progressi_net.h
+@@ -0,0 +1,12 @@
++#pragma once
++// Invio dei progressi a un server personale, dal Wi-Fi di casa gia' salvato nel
++// gioco. Accende il Wi-Fi, manda 649 byte in HTTPS e lo spegne.
++// Si configura dal cavo USB (pagina "internet" del Diario):
++//   DIARIO                      stato (la chiave NON esce mai)
++//   DIARIO SET <https://...> <chiave, 64 cifre hex>
++//   DIARIO ORA | DIARIO OFF
++#include <Arduino.h>
++
++void progressiNetTick(uint32_t ora, bool libero, const char *fw);  // nel loop()
++void progressiNetCede();                      // un'altra parte del gioco vuole la radio
++bool progressiNetSerial(const String &riga);  // true = era un comando DIARIO
 diff --git a/rede.cpp b/rede.cpp
 index 1855564..47c7cca 100644
 --- a/rede.cpp

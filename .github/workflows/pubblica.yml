@@ -2,7 +2,7 @@ name: Compila e pubblica
 
 on:
   push:
-    branches: [main]
+    branches: [main, internet]
   workflow_dispatch:
 
 permissions:
@@ -11,7 +11,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: ${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -53,7 +53,7 @@ jobs:
 
   sito:
     needs: firmware
-    if: ${{ !cancelled() }}
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -61,7 +61,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        if: needs.firmware.result == 'success'
         with:
           name: fw
           path: site/installa/fw
