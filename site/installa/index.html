@@ -4,10 +4,10 @@
 <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
 <style>body{padding-bottom:40px}main ol{padding-left:22px}main li{margin:12px 0}.att{border-left:4px solid var(--male);background:var(--carta);padding:12px 16px;border-radius:0 12px 12px 0;margin:16px 0}</style></head>
 <body><main style="padding-top:28px"><h1>Installa il firmware</h1>
-<p style="margin-top:8px">TamaPoke Precious Edition 1.67 con l'invio dei progressi via Bluetooth. Va fatto dal computer, con Chrome o Edge.</p>
+<p style="margin-top:8px">TamaPoke Precious Edition 1.67 con l'invio dei progressi via Bluetooth e internet. Va fatto dal computer, con Chrome o Edge.</p>
 <div class="att"><b>Non selezionare "Erase device".</b><br>Quella casella cancella la partita. Lasciandola vuota, il salvataggio resta dov'è.</div>
-<ol><li>Porta prima il TamaPoke alla versione ufficiale 1.67, scheda SD compresa.</li><li>Collegalo al computer con un cavo USB dati.</li><li>Tocca Installa e scegli la porta della scheda. Se non si collega, tieni premuto BOOT, premi e rilascia RESET, poi lascia BOOT.</li><li>Alla fine scollega e riaccendi il TamaPoke.</li></ol>
+<ol><li>Porta prima il TamaPoke alla versione ufficiale 1.67, scheda SD compresa.</li><li>Collegalo al computer con un cavo USB dati.</li><li>Tocca Installa e scegli la porta della scheda. Se non si collega, tieni premuto BOOT, premi e rilascia RESET, poi lascia BOOT.</li><li>Alla fine scollega e riaccendi il TamaPoke.</li><li>Vuoi vedere i progressi anche fuori casa? <a href="../internet/">Configura internet</a>.</li></ol>
 <esp-web-install-button manifest="manifest.json"><button slot="activate" class="primario">Installa</button><p slot="unsupported">Questo browser non può installare il firmware. Usa Chrome o Edge su un computer.</p></esp-web-install-button>
 <p id="manca" class="att" hidden>Il firmware non è ancora stato compilato. Controlla la scheda Actions del repository.</p>
-<p class="quieto" style="margin-top:24px">Un aggiornamento ufficiale dal menu del TamaPoke sostituisce questo firmware e toglie il Bluetooth. Firmware di base: <a href="https://github.com/foulusama37/TamaPoke">foulusama37/TamaPoke</a>.</p>
+<p class="quieto" style="margin-top:24px">Un aggiornamento ufficiale dal menu del TamaPoke sostituisce questo firmware e toglie Bluetooth e invio via internet. Firmware di base: <a href="https://github.com/foulusama37/TamaPoke">foulusama37/TamaPoke</a>.</p>
 </main><script>fetch('fw/app.bin',{method:'HEAD'}).then(r=>{if(!r.ok)throw 0}).catch(()=>{document.querySelector('#manca').hidden=false;document.querySelector('esp-web-install-button').hidden=true})</script></body></html>

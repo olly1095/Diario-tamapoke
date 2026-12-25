@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Configura internet</title>
+<link rel="stylesheet" href="../stile.css">
+<style>body{padding-bottom:50px}main{padding-top:28px}main ol{padding-left:22px}main li{margin:8px 0}section{border-top:1px solid var(--linea);margin-top:26px}label{display:block;margin:14px 0 6px;font-weight:600}.esito{border-left:4px solid var(--linea);background:var(--carta);padding:12px 16px;border-radius:0 12px 12px 0;margin-top:14px}.esito.bene{border-color:var(--ok)}.esito.male{border-color:var(--male)}#qr{background:#fff;padding:14px;border-radius:12px;width:min(100%,300px);margin:14px 0}#qr svg{display:block;width:100%;height:auto}a.primario,a.secondario{display:inline-flex;align-items:center;text-decoration:none}</style></head>
+<body><main><h1>Configura internet</h1>
+<p style="margin-top:8px">Il TamaPoke invia i progressi a un server tuo e l'app li legge da ovunque. Va fatto una volta sola, dal computer, con Chrome o Edge.</p>
+<section><h2>1. Prepara il TamaPoke</h2><ol><li>Installa l'ultima versione dalla <a href="../installa/">pagina del firmware</a>.</li><li>Nelle impostazioni del gioco apri Wi-Fi e collegalo alla rete di casa.</li></ol></section>
+<section><h2>2. Crea il server</h2><p>Serve un account Cloudflare. Premi il pulsante, accedi, collega GitHub se richiesto e conferma con Deploy lasciando i valori proposti.</p>
+<div class="gruppo"><a class="primario" target="_blank" rel="noopener" href="https://deploy.workers.cloudflare.com/?url=https://github.com/olly1095/Diario-tamapoke/tree/main/server">Crea il server su Cloudflare</a></div>
+<label for="u">Indirizzo del server</label><input id="u" type="url" placeholder="https://diario-tamapoke.nome.workers.dev" autocomplete="off" spellcheck="false">
+<p class="quieto" style="margin-top:6px">Lo trovi nella pagina del progetto su Cloudflare: finisce con workers.dev.</p></section>
+<section><h2>3. Collega il TamaPoke</h2><p>Attaccalo al computer con il cavo USB, accendilo e chiudi le altre pagine che usano la sua porta.</p>
+<div class="gruppo"><button class="primario" id="vai">Configura il TamaPoke</button></div><div id="esito" class="esito" role="status" hidden></div></section>
+<section id="tel" hidden><h2>4. Collega il telefono</h2><p>Inquadra il codice con la fotocamera e apri il link con Chrome. Chi ha questo codice può vedere i tuoi progressi, ma non modificarli.</p><div id="qr"></div><div class="gruppo"><button class="secondario" id="copia">Copia il link</button></div></section>
+</main><script src="qrcode.js"></script><script src="internet.js"></script></body></html>

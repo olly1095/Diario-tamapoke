@@ -1,17 +1,43 @@
 const $=s=>document.querySelector(s),CHIAVE='diario-tamapoke';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const SVC='7a3e0001-5b1c-4d62-9f0e-7461706f6b65',CHR=[2,3,4].map(n=>'7a3e000'+n+'-5b1c-4d62-9f0e-7461706f6b65');
-let db=carica(),vista='oggi',esempio=false,disp=null,chrs=null,timer=null,leggendo=false,filtro={q:'',r:'0',s:'tutti'},quanti=120;
+let rete=leggiRete(),erroreRete='',db=carica(),vista='oggi',esempio=false,disp=null,chrs=null,timer=null,leggendo=false,filtro={q:'',r:'0',s:'tutti'},quanti=120;
 
 function carica(){try{const d=JSON.parse(localStorage.getItem(CHIAVE));if(d&&d.v===1&&Array.isArray(d.allevati))return d}catch{}return vuoto()}
+// ---------- internet: indirizzo del server e chiave di sola lettura
+function leggiRete(){try{const n=JSON.parse(localStorage.getItem(CHIAVE+'-rete'));if(n?.u&&n?.r)return n}catch{}return null}
+function daLink(){
+  const h=new URLSearchParams(location.hash.slice(1)),u=h.get('u'),r=h.get('r');
+  if(!u||!r)return;
+  history.replaceState(null,'',location.pathname);
+  if(!/^https:\/\/[^\s"'<>]+\/foto$/.test(u)||!/^[0-9a-f]{64}$/.test(r)){avvisa('Il link di collegamento non è completo. Ripeti la configurazione dal computer.');return}
+  if(rete&&rete.u!==u&&!confirm('Sostituire il collegamento internet già presente con quello nuovo?'))return;
+  rete={u,r};localStorage.setItem(CHIAVE+'-rete',JSON.stringify(rete));
+}
+async function scarica(){
+  if(!rete||leggendo)return;leggendo=true;const n=rete;
+  try{
+    const x=await fetch(n.u,{headers:{Authorization:'Bearer '+n.r},cache:'no-store'});
+    if(x.status===404){erroreRete='Aspetto il primo invio del TamaPoke';return}
+    if(!x.ok)throw 0;
+    const b=await x.arrayBuffer(),q=Number(x.headers.get('X-Quando'))||0;
+    const f=leggiFoto(new DataView(b,0,Math.min(92,b.byteLength)),new DataView(b,Math.min(92,b.byteLength),Math.min(170,Math.max(0,b.byteLength-92))),new DataView(b,Math.min(262,b.byteLength)));
+    erroreRete='';
+    if(rete!==n)return;
+    if(esempio){esempio=false;db=carica()}
+    if(q>db.quando){registra(db,f,q);salva()}
+    if(document.activeElement?.id!=='q')disegna();
+  }catch(e){erroreRete=/firmware|incompleti/.test(e?.message)?e.message:'Server non raggiungibile'}
+  finally{leggendo=false;aggiornaStato()}
+}
 function salva(){if(esempio)return;try{localStorage.setItem(CHIAVE,JSON.stringify(db))}catch{avvisa('Il telefono non ha salvato i dati: esporta una copia dal Diario.')}}
 function avvisa(t){$('#avviso').hidden=!t;$('#avviso').innerHTML=t?'<div>'+esc(t)+'</div>':''}
 const giorno=t=>t?new Date(t).toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'2-digit'}):'';
 const num=n=>n.toLocaleString('it-IT');
 function aggiornaStato(){
   const on=!!chrs;
-  $('#collega').textContent=on?'Aggiorna':'Collega';
-  $('#stato').textContent=esempio?'Dati di esempio':on?'Collegato, si aggiorna da solo':db.quando?'Ultima lettura: '+new Date(db.quando).toLocaleString('it-IT',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'Non collegato';
+  $('#collega').textContent=on||rete?'Aggiorna':'Collega';
+  $('#stato').textContent=esempio?'Dati di esempio':on?'Collegato, si aggiorna da solo':erroreRete&&rete?erroreRete:db.quando?(rete?'Ultimi dati: ':'Ultima lettura: ')+new Date(db.quando).toLocaleString('it-IT',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'Non collegato';
 }
 
 // ---------- Bluetooth
@@ -54,7 +80,7 @@ async function leggi(){
 const tinta=sp=>TINTA[TIPI[sp-1]?.[0]||0];
 const tipi=sp=>TIPI[sp-1].filter(Boolean).map(t=>TIPO[t]).join(' / ');
 const segni=m=>(m.shiny?' ★':'')+(m.sesso?(m.femmina?' ♀':' ♂'):'');
-function vuotoHtml(){return `<section class="vuoto"><h2>Collega il tuo TamaPoke</h2><ol><li>Accendi lo schermo del TamaPoke e aspetta una decina di secondi.</li><li>Tieni acceso il Bluetooth del telefono.</li><li>Tocca Collega e scegli TamaPoke.</li></ol><div class="gruppo"><button class="primario" data-a="collega">Collega</button><button class="secondario" data-a="esempio">Prova con dati di esempio</button></div><p class="quieto" style="margin-top:20px">Serve il firmware con il Bluetooth. <a href="installa/">Installalo dal computer</a></p></section>`}
+function vuotoHtml(){if(rete)return `<section class="vuoto"><h2>Internet è configurato</h2><p>I progressi compariranno qui dopo il primo invio del TamaPoke. Tienilo acceso, vicino al Wi-Fi e fuori dalle lotte.</p><div class="gruppo"><button class="primario" data-a="scarica">Controlla adesso</button><button class="secondario" data-a="collega">Leggi via Bluetooth</button></div></section>`;return `<section class="vuoto"><h2>Collega il tuo TamaPoke</h2><ol><li>Accendi lo schermo del TamaPoke e aspetta una decina di secondi.</li><li>Tieni acceso il Bluetooth del telefono.</li><li>Tocca Collega e scegli TamaPoke.</li></ol><div class="gruppo"><button class="primario" data-a="collega">Collega</button><button class="secondario" data-a="esempio">Prova con dati di esempio</button></div><p class="quieto" style="margin-top:20px">Serve il firmware con il Bluetooth. <a href="installa/">Installalo dal computer</a><br>Vuoi vedere i progressi anche fuori casa? <a href="internet/">Configura internet</a></p></section>`}
 
 function anello(p){
   const V=[['Cibo',p.cibo],['Gioia',p.gioia],['Energia',p.energia],['Igiene',p.igiene]],R=88,L=2*Math.PI*R,q=L/4,g=14;
@@ -107,7 +133,8 @@ function diario(){
   const l=[...db.allevati].sort((a,b)=>b.titolare-a.titolare||b.inSquadra-a.inSquadra||b.visto-a.visto);
   const ev=([t,k,sp,lv])=>`<li><time>${giorno(t)}</time><span>${k==='inizio'?`Entra nel diario: ${esc(NOMI[sp-1])}, livello ${lv}`:k==='evo'?`Si evolve in ${esc(NOMI[sp-1])} al livello ${lv}`:k==='shiny'?'Diventa shiny':`Raggiunge il livello ${lv}`}</span></li>`;
   return `<p class="quieto" style="margin-bottom:14px">Ogni Pokémon che passa dalla squadra resta qui, dal primo collegamento in poi.</p>${l.map(a=>`<details class="all" style="--t:${tinta(a.sp)}"><summary><span><h3>${esc(a.nick||nome(a.sp,a.form))}${segni(a)}</h3><span class="quieto">${a.nick?esc(nome(a.sp,a.form))+', ':''}${a.titolare?'con te adesso':a.inSquadra?'in squadra':'fuori squadra, visto il '+giorno(a.visto)}</span></span><b class="num">Lv. ${a.lv.at(-1)[1]}</b></summary>${curva(a)}<ol>${a.ev.map(ev).join('')}</ol></details>`).join('')||'<p>Il primo Pokémon comparirà quando l\u2019uovo si schiude.</p>'}
-  <h2>Copia di sicurezza</h2><p class="quieto">I dati restano solo su questo telefono. Esportali prima di cambiarlo o di cancellare i dati di Chrome.</p><div class="gruppo"><button class="secondario" data-a="esporta">Esporta</button><button class="secondario" data-a="importa">Importa</button></div><p class="quieto" style="margin-top:20px">Firmware ${esc(db.foto.p.fw)||'sconosciuto'}</p>`;
+  <h2>Collegamento</h2><p class="quieto">${rete?'Internet attivo: vedi i progressi anche lontano dal TamaPoke.':'Solo Bluetooth. Per vedere i progressi anche fuori casa, <a href="internet/">configura internet dal computer</a>.'}</p><div class="gruppo"><button class="secondario" data-a="collega">Leggi via Bluetooth</button>${rete?'<button class="secondario" data-a="scollega">Togli internet</button>':''}</div>
+  <h2>Copia di sicurezza</h2><p class="quieto">La storia dei tuoi Pokémon è solo su questo telefono. Esportali prima di cambiarlo o di cancellare i dati di Chrome.</p><div class="gruppo"><button class="secondario" data-a="esporta">Esporta</button><button class="secondario" data-a="importa">Importa</button></div><p class="quieto" style="margin-top:20px">Firmware ${esc(db.foto.p.fw)||'sconosciuto'}</p>`;
 }
 function disegna(){
   document.querySelectorAll('nav button').forEach(b=>b.dataset.v===vista?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
@@ -131,12 +158,18 @@ function mostraEsempio(){
   aggiornaStato();disegna();
 }
 
-$('#collega').onclick=collega;
+$('#collega').onclick=async()=>{
+  if(!rete||chrs)return collega();
+  avvisa('');const b=$('#collega'),q=db.quando;b.disabled=true;await scarica();b.disabled=false;
+  if(!erroreRete&&db.quando===q)avvisa('Sei già aggiornato. Il TamaPoke invia i dati ogni 15 minuti sotto carica e ogni 30 a batteria.');
+};
 $('nav').onclick=e=>{const b=e.target.closest('button');if(b){vista=b.dataset.v;quanti=120;disegna();scrollTo(0,0)}};
 $('#vista').addEventListener('input',e=>{if(['q','r','s'].includes(e.target.id)){filtro[e.target.id]=e.target.value;quanti=120;$('#lista').innerHTML=listaDex()}});
 $('#vista').addEventListener('click',e=>{
   const a=e.target.closest('[data-a]')?.dataset.a;
   if(a==='collega')collega();
+  if(a==='scarica')scarica();
+  if(a==='scollega'&&confirm('Togliere il collegamento internet da questo telefono? Il diario resta.')){rete=null;erroreRete='';localStorage.removeItem(CHIAVE+'-rete');aggiornaStato();disegna()}
   if(a==='esempio')mostraEsempio();
   if(a==='fine'){esempio=false;db=carica();aggiornaStato();disegna()}
   if(a==='altri'){quanti+=240;$('#lista').innerHTML=listaDex()}
@@ -146,7 +179,9 @@ $('#vista').addEventListener('click',e=>{
       if(!esempio&&db.foto&&!confirm('Sostituire il diario di questo telefono con quello importato?'))return;
       esempio=false;db=d;salva();avvisa('');aggiornaStato();disegna()}catch{avvisa('Questo file non è una copia del diario.')}};i.click()}
 });
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&chrs)leggi().catch(()=>{})});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)return;if(chrs)leggi().catch(()=>{});else if(!esempio)scarica()});
+setInterval(()=>{if(!document.hidden&&!chrs&&!esempio)scarica()},300000);
+addEventListener('hashchange',()=>{daLink();aggiornaStato();disegna();scarica()});
 navigator.storage?.persist?.();
 if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js');
-aggiornaStato();disegna();
+daLink();aggiornaStato();disegna();scarica();
