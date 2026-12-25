@@ -1,0 +1,72 @@
+name: Compila e pubblica
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Scarica TamaPoke Precious Edition 1.67
+        run: |
+          git clone https://github.com/foulusama37/TamaPoke TamaPoke
+          git -C TamaPoke checkout 3eebd11
+          git -C TamaPoke apply --verbose ../firmware/progressi.patch
+      - name: Installa compilatore e librerie
+        run: |
+          arduino-cli config init --additional-urls https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.3.10
+          arduino-cli lib install "GFX Library for Arduino" SensorLib XPowersLib U8g2
+      - name: Compila
+        run: |
+          arduino-cli compile --output-dir uscita \
+            --fqbn "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi,PartitionScheme=custom" \
+            TamaPoke
+      - name: Prepara i file per l'installatore
+        run: |
+          mkdir fw
+          cp uscita/TamaPoke.ino.bin fw/app.bin
+          cp uscita/TamaPoke.ino.bootloader.bin fw/bootloader.bin
+          cp uscita/TamaPoke.ino.partitions.bin fw/partitions.bin
+          cp "$(find ~/.arduino15 -name boot_app0.bin | head -1)" fw/boot_app0.bin
+          dim=$(stat -c %s fw/app.bin)
+          echo "Firmware: $dim byte su 6553600"
+          test "$dim" -le 6553600
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fw
+          path: fw
+
+  sito:
+    needs: firmware
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pub.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: needs.firmware.result == 'success'
+        with:
+          name: fw
+          path: site/installa/fw
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: pub
+        uses: actions/deploy-pages@v4

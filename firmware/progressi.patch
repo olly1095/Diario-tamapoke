@@ -1,0 +1,407 @@
+diff --git a/TamaPoke.ino b/TamaPoke.ino
+index eed0755..22b392b 100644
+--- a/TamaPoke.ino
++++ b/TamaPoke.ino
+@@ -26,6 +26,9 @@
+ #include "pet.h"
+ #include "troca.h"
+ #include "troca_radio.h"
++#ifdef ESP_PLATFORM
++#include "progressi_ble.h"
++#endif
+ #include "rede.h"        // leva 85: Wi-Fi da casa so para acertar o relogio
+ #include "atualiza.h"    // leva 86: atualizar pelo Wi-Fi (firmware + cartao)
+ #include "duelo.h"
+@@ -858,6 +861,9 @@ void loop() {
+   pet.quizTick(millis());
+   battleTick();  // avanza las fases del combate, si hay uno abierto
+   trocaLoop();   // a troca entre placas (so faz algo com a tela aberta)
++#ifdef ESP_PLATFORM
++  progressiTick(now, !screenOff, FW_VERSION);  // progressi per l'app, via Bluetooth
++#endif
+   redeLoop(now); // o Wi-Fi: acerta o relogio uma vez por dia (rede_ui.ino)
+ 
+   // O retrato do bicho que esta na tela, trazido AQUI e nao no
+diff --git a/progressi_ble.cpp b/progressi_ble.cpp
+new file mode 100644
+index 0000000..c29b77b
+--- /dev/null
++++ b/progressi_ble.cpp
+@@ -0,0 +1,183 @@
++#include "progressi_ble.h"
++
++#include <Arduino.h>
++#include <WiFi.h>
++#include <BLEDevice.h>
++#include <BLEServer.h>
++#include <BLEAdvertising.h>
++#include <host/ble_hs.h>
++#include <host/ble_gatt.h>
++#include <host/ble_uuid.h>
++#include <os/os_mbuf.h>
++#include <esp_heap_caps.h>
++
++#include "atualiza.h"
++#include "pet.h"
++#include "progressi_dati.h"
++#include "rede.h"
++#include "rtcbat.h"
++#include "troca_radio.h"
++
++extern Pet pet;
++
++// Tabelle GATT statiche registrate direttamente con NimBLE, come fa bttime.cpp
++// di socquique/TamaPoke (MIT): cosi' accendere e spegnere non perde memoria.
++//   servizio 7a3e0001-5b1c-4d62-9f0e-7461706f6b65
++//   stato ...0002, squadra ...0003, pokedex ...0004
++#define UUID_PROG(n) BLE_UUID128_INIT(0x65, 0x6b, 0x6f, 0x70, 0x61, 0x74, 0x0e, 0x9f, \
++                                      0x62, 0x4d, 0x1c, 0x5b, (n), 0x00, 0x3e, 0x7a)
++static const ble_uuid128_t kSvc = UUID_PROG(0x01);
++static const ble_uuid128_t kStato = UUID_PROG(0x02);
++static const ble_uuid128_t kSquadra = UUID_PROG(0x03);
++static const ble_uuid128_t kDex = UUID_PROG(0x04);
++static const char *kSvcTesto = "7a3e0001-5b1c-4d62-9f0e-7461706f6b65";
++
++static uint8_t sStato[PROG_STATO_LEN], sSquadra[PROG_SQUADRA_LEN], sDex[PROG_DEX_LEN];
++static portMUX_TYPE sMux = portMUX_INITIALIZER_UNLOCKED;
++static volatile uint32_t sUltimaLettura = 0;
++static volatile bool sCollegato = false;
++static volatile bool sAnnuncia = false;
++static volatile uint16_t sConn = BLE_HS_CONN_HANDLE_NONE;
++static bool sAcceso = false;
++static uint32_t sFoto = 0, sLiberoDa = 0, sSchermoVisto = 0, sRiprova = 0;
++
++static ble_gatt_chr_def sChr[4];
++static ble_gatt_svc_def sSvcDef[2];
++
++static int leggi(uint16_t, uint16_t, struct ble_gatt_access_ctxt *ctxt, void *arg) {
++  if (!ctxt || ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) return BLE_ATT_ERR_UNLIKELY;
++  static uint8_t copia[PROG_DEX_LEN];   // un solo task NimBLE: niente rientranze
++  const uint8_t *da = nullptr;
++  size_t n = 0;
++  switch ((int)(intptr_t)arg) {
++    case 0: da = sStato; n = sizeof(sStato); break;
++    case 1: da = sSquadra; n = sizeof(sSquadra); break;
++    case 2: da = sDex; n = sizeof(sDex); break;
++    default: return BLE_ATT_ERR_UNLIKELY;
++  }
++  // Una lettura lunga arriva a pezzi: finche' il telefono legge, la foto resta ferma.
++  sUltimaLettura = millis();
++  portENTER_CRITICAL(&sMux);
++  memcpy(copia, da, n);
++  portEXIT_CRITICAL(&sMux);
++  return os_mbuf_append(ctxt->om, copia, n) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
++}
++
++class Server : public BLEServerCallbacks {
++  void onConnect(BLEServer *, ble_gap_conn_desc *d) override {
++    if (d) sConn = d->conn_handle;
++    sCollegato = true;
++  }
++  void onDisconnect(BLEServer *) override {
++    sConn = BLE_HS_CONN_HANDLE_NONE;
++    sCollegato = false;
++    sAnnuncia = true;
++  }
++};
++static Server sServer;
++
++static void annuncia() {
++  BLEAdvertising *a = BLEDevice::getAdvertising();
++  if (!a) return;
++  a->stop();
++  BLEAdvertisementData ad, sr;
++  ad.setFlags(ESP_BLE_ADV_FLAG_GEN_DISC | ESP_BLE_ADV_FLAG_BREDR_NOT_SPT);
++  ad.setCompleteServices(BLEUUID(kSvcTesto));
++  sr.setName("TamaPoke");
++  a->setAdvertisementData(ad);
++  a->setScanResponseData(sr);
++  a->setMinInterval(480);   // 300 ms: si trova subito e consuma poco
++  a->setMaxInterval(800);   // 500 ms
++  a->start();
++  sAnnuncia = false;
++}
++
++static void scatta(const char *fw) {
++  static uint8_t a[PROG_STATO_LEN], b[PROG_SQUADRA_LEN], c[PROG_DEX_LEN];
++  progressiStato(pet, rtcEpoch(), fw, a);
++  progressiSquadra(pet, b);
++  progressiDex(pet, c);
++  portENTER_CRITICAL(&sMux);
++  memcpy(sStato, a, sizeof(a));
++  memcpy(sSquadra, b, sizeof(b));
++  memcpy(sDex, c, sizeof(c));
++  portEXIT_CRITICAL(&sMux);
++}
++
++static bool accendi() {
++  size_t libera = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
++  if (libera < 90000) {   // meglio niente app che un gioco che si blocca
++    Serial.printf("[progressi] memoria scarsa (%u): Bluetooth spento\n", (unsigned)libera);
++    return false;
++  }
++  if (!BLEDevice::init("TamaPoke")) return false;
++  BLEServer *s = BLEDevice::createServer();
++  if (!s) { BLEDevice::deinit(false); return false; }
++  s->setCallbacks(&sServer);
++  s->advertiseOnDisconnect(false);
++
++  memset(sChr, 0, sizeof(sChr));
++  memset(sSvcDef, 0, sizeof(sSvcDef));
++  const ble_uuid_t *u[3] = { &kStato.u, &kSquadra.u, &kDex.u };
++  for (int i = 0; i < 3; i++) {
++    sChr[i].uuid = u[i];
++    sChr[i].access_cb = leggi;
++    sChr[i].arg = (void *)(intptr_t)i;
++    sChr[i].flags = BLE_GATT_CHR_F_READ;
++  }
++  sSvcDef[0].type = BLE_GATT_SVC_TYPE_PRIMARY;
++  sSvcDef[0].uuid = &kSvc.u;
++  sSvcDef[0].characteristics = sChr;
++  int rc = ble_gatts_count_cfg(sSvcDef);
++  if (rc == 0) rc = ble_gatts_add_svcs(sSvcDef);
++  if (rc != 0) {
++    Serial.printf("[progressi] servizio rc=%d\n", rc);
++    BLEDevice::deinit(false);
++    return false;
++  }
++  sAcceso = true;
++  sCollegato = false;
++  annuncia();
++  Serial.printf("[progressi] Bluetooth acceso, memoria %u -> %u\n", (unsigned)libera,
++                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
++  return true;
++}
++
++void progressiLibera() {
++  sLiberoDa = 0;
++  if (!sAcceso) return;
++  BLEDevice::stopAdvertising();
++  if (sConn != BLE_HS_CONN_HANDLE_NONE) {
++    ble_gap_terminate(sConn, BLE_ERR_REM_USER_CONN_TERM);
++    delay(100);
++  }
++  BLEDevice::deinit(false);   // false: si puo' riaccendere
++  sAcceso = false;
++  sCollegato = false;
++  sConn = BLE_HS_CONN_HANDLE_NONE;
++  Serial.println("[progressi] Bluetooth spento");
++}
++
++void progressiTick(uint32_t ora, bool schermoAcceso, const char *fw) {
++  if (schermoAcceso) sSchermoVisto = ora;
++  bool wifi = redeOcupada() || radioLigado() || atuTrabalhando() || WiFi.getMode() != WIFI_OFF;
++  if (wifi) { progressiLibera(); return; }
++
++  if (sAcceso) {
++    if (!sCollegato && ora - sSchermoVisto > 30000) { progressiLibera(); return; }
++    if (sAnnuncia && !sCollegato) annuncia();
++    if (ora - sFoto > 5000 && millis() - sUltimaLettura > 3000) {
++      sFoto = ora;
++      scatta(fw);
++    }
++    return;
++  }
++
++  if (!schermoAcceso) { sLiberoDa = 0; return; }
++  if (!sLiberoDa) { sLiberoDa = ora ? ora : 1; return; }
++  // 8 s di radio libera: all'avvio la precedenza va all'ora presa dal Wi-Fi
++  if (ora - sLiberoDa < 8000 || (sRiprova && ora - sRiprova < 60000)) return;
++  sFoto = ora;
++  scatta(fw);
++  sRiprova = accendi() ? 0 : (ora ? ora : 1);
++}
+diff --git a/progressi_ble.h b/progressi_ble.h
+new file mode 100644
+index 0000000..d1007fe
+--- /dev/null
++++ b/progressi_ble.h
+@@ -0,0 +1,10 @@
++#pragma once
++// Invio dei progressi al telefono, via Bluetooth LE. SOLO LETTURA: non esiste
++// nessuna caratteristica scrivibile, quindi l'app non puo' cambiare la partita.
++//
++// Acceso solo con lo schermo acceso (o un telefono collegato) e solo quando il
++// Wi-Fi e' libero: ora, aggiornamenti e scambi hanno sempre la precedenza.
++#include <stdint.h>
++
++void progressiTick(uint32_t ora, bool schermoAcceso, const char *fw);  // nel loop()
++void progressiLibera();   // spegne subito: da chiamare PRIMA di accendere il Wi-Fi
+diff --git a/progressi_dati.cpp b/progressi_dati.cpp
+new file mode 100644
+index 0000000..8bdaff1
+--- /dev/null
++++ b/progressi_dati.cpp
+@@ -0,0 +1,88 @@
++#include "progressi_dati.h"
++#include <string.h>
++#include "pet.h"
++
++static_assert(DEX_REG_BYTES * 3 == PROG_DEX_LEN, "Pokedex cambiata: aggiorna formato e app");
++static_assert(TEAM_SLOTS * PROG_MON_LEN + 2 == PROG_SQUADRA_LEN, "squadra cambiata");
++static_assert(REGION_COUNT == 9, "regioni cambiate: aggiorna formato e app");
++
++static void p16(uint8_t *o, uint16_t v) { o[0] = (uint8_t)v; o[1] = (uint8_t)(v >> 8); }
++static void p32(uint8_t *o, uint32_t v) { p16(o, (uint16_t)v); p16(o + 2, (uint16_t)(v >> 16)); }
++
++enum : uint8_t { F_UOVO = 1, F_SHINY = 2, F_FEMMINA = 4, F_SESSO = 8, F_DORME = 16, F_EVOLVE = 32 };
++
++static uint8_t bandiere(const Pet &p) {
++  return (p.isEgg() ? F_UOVO : 0) | (p.shiny ? F_SHINY : 0) | (p.female ? F_FEMMINA : 0) |
++         (p.genderSet ? F_SESSO : 0) | (p.sleeping ? F_DORME : 0) |
++         (!p.isEgg() && p.canEvolveNow() ? F_EVOLVE : 0);
++}
++
++void progressiStato(const Pet &p, uint32_t epoch, const char *fw, uint8_t o[PROG_STATO_LEN]) {
++  memset(o, 0, PROG_STATO_LEN);
++  o[0] = PROG_VERSIONE;
++  o[1] = bandiere(p);
++  p16(o + 2, (uint16_t)p.speciesId);   // -1 = uovo
++  o[4] = p.form;
++  o[5] = p.fullness; o[6] = p.joy; o[7] = p.energy; o[8] = p.hygiene;
++  o[9] = p.poops; o[10] = p.weight; o[11] = p.bond; o[12] = p.careMistakes;
++  o[13] = p.evoCount;
++  p16(o + 14, p.level());
++  p32(o + 16, p.exp);
++  p32(o + 20, p.ageMinutes);
++  const uint8_t g[12] = { p.geneHp, p.geneAtk, p.geneDef, p.geneSpa, p.geneSpd, p.geneSpe,
++                          p.trHp, p.trAtk, p.trDef, p.trSpa, p.trSpd, p.trSpe };
++  memcpy(o + 24, g, 12);
++  strncpy((char *)o + 36, p.nick, 11);
++  p16(o + 48, p.isEgg() ? 0 : p.hpLeft);
++  p16(o + 50, p.isEgg() ? 0 : p.maxHp());
++  p32(o + 52, p.medals);
++  p16(o + 56, p.totalMedals);
++  p16(o + 58, p.streak);
++  p16(o + 60, p.bestStreak);
++  p32(o + 62, p.wins);
++  p16(o + 66, p.caught);
++  o[68] = p.region;
++  o[69] = p.maxRegion;
++  for (uint8_t r = 0; r < REGION_COUNT; r++) o[70 + r] = r == p.region ? p.badges : p.badgesIn[r];
++  p32(o + 80, epoch);
++  strncpy((char *)o + 84, fw ? fw : "", 7);
++}
++
++void progressiSquadra(const Pet &p, uint8_t out[PROG_SQUADRA_LEN]) {
++  memset(out, 0, PROG_SQUADRA_LEN);
++  out[0] = PROG_VERSIONE;
++  out[1] = p.mainSlot;
++  for (uint8_t i = 0; i < TEAM_SLOTS; i++) {
++    uint8_t *o = out + 2 + i * PROG_MON_LEN;
++    if (i == p.mainSlot) {
++      // il titolare vive nel Pet: la sua copia in team[] puo' essere vecchia
++      if (p.isEgg()) continue;
++      p16(o, (uint16_t)p.speciesId);
++      p16(o + 2, p.level());
++      p32(o + 4, p.exp);
++      const uint8_t g[6] = { p.geneHp, p.geneAtk, p.geneDef, p.geneSpa, p.geneSpd, p.geneSpe };
++      memcpy(o + 8, g, 6);
++      o[14] = bandiere(p);
++      o[15] = p.form;
++      strncpy((char *)o + 16, p.nick, 11);
++      continue;
++    }
++    const StoredMon &m = p.team[i];
++    if (!m.used()) continue;
++    p16(o, (uint16_t)m.species);
++    p16(o + 2, Pet::levelOf(m));
++    p32(o + 4, m.exp);
++    const uint8_t g[6] = { m.geneHp, m.geneAtk, m.geneDef, m.geneSpa, m.geneSpd, m.geneSpe };
++    memcpy(o + 8, g, 6);
++    o[14] = ((m.flags & SM_SHINY) ? F_SHINY : 0) | ((m.flags & SM_FEMALE) ? F_FEMMINA : 0) |
++            ((m.flags & SM_GENDER_SET) ? F_SESSO : 0);
++    o[15] = m.form;
++    strncpy((char *)o + 16, m.nick, 11);
++  }
++}
++
++void progressiDex(const Pet &p, uint8_t o[PROG_DEX_LEN]) {
++  memcpy(o, p.dexReg, DEX_REG_BYTES);
++  memcpy(o + DEX_REG_BYTES, p.dexShinyReg, DEX_REG_BYTES);
++  memcpy(o + 2 * DEX_REG_BYTES, p.dexSeen, DEX_REG_BYTES);
++}
+diff --git a/progressi_dati.h b/progressi_dati.h
+new file mode 100644
+index 0000000..6b2cfae
+--- /dev/null
++++ b/progressi_dati.h
+@@ -0,0 +1,18 @@
++#pragma once
++// TamaPoke Diario: la "fotografia" dei progressi che l'app legge via Bluetooth.
++// Solo lettura e nessuna dipendenza dalla radio: si prova anche sul PC.
++// Tutti i numeri sono little-endian. Cambi il formato? Alza PROG_VERSIONE.
++#include <stdint.h>
++#include <stddef.h>
++
++class Pet;
++
++#define PROG_VERSIONE 1
++#define PROG_STATO_LEN 92     // vedi progressiStato()
++#define PROG_MON_LEN 28       // un Pokemon della squadra
++#define PROG_SQUADRA_LEN 170  // 2 + 6 * 28
++#define PROG_DEX_LEN 387      // 129 registrati + 129 shiny + 129 visti
++
++void progressiStato(const Pet &p, uint32_t epoch, const char *fw, uint8_t out[PROG_STATO_LEN]);
++void progressiSquadra(const Pet &p, uint8_t out[PROG_SQUADRA_LEN]);
++void progressiDex(const Pet &p, uint8_t out[PROG_DEX_LEN]);
+diff --git a/rede.cpp b/rede.cpp
+index 1855564..47c7cca 100644
+--- a/rede.cpp
++++ b/rede.cpp
+@@ -6,6 +6,9 @@
+ 
+ #include "atualiza.h"
+ #include "troca_radio.h"
++#ifdef ESP_PLATFORM
++#include "progressi_ble.h"
++#endif
+ 
+ // ================================================================ comum
+ // (NVS, fuso e a conta da hora: iguais na placa e no PC)
+@@ -193,6 +196,7 @@ void redeCancela() {
+ static bool conecta(bool instala) {
+   if (!ssid[0] || redeOcupada() || radioLigado() || atuTrabalhando()) return false;
+   WiFi.persistent(false);   // a senha e nossa: o nucleo nao grava a copia dele
++  progressiLibera();
+   WiFi.mode(WIFI_STA);
+   WiFi.setAutoReconnect(false);
+   WiFi.begin(ssid, senha[0] ? senha : nullptr);
+@@ -209,6 +213,7 @@ bool redeInstala() { return conecta(true); }
+ void redeProcura() {
+   if (redeOcupada() || radioLigado()) return;
+   WiFi.persistent(false);
++  progressiLibera();
+   WiFi.mode(WIFI_STA);
+   WiFi.disconnect();
+   WiFi.scanNetworks(true);
+@@ -355,6 +360,7 @@ bool redeLigaSta() {
+   if (!ssid[0]) return false;
+   redeCancela();
+   WiFi.persistent(false);
++  progressiLibera();
+   WiFi.mode(WIFI_STA);
+   WiFi.setAutoReconnect(false);
+   WiFi.begin(ssid, senha[0] ? senha : nullptr);
+diff --git a/troca_radio.cpp b/troca_radio.cpp
+index d7575cf..bdabba9 100644
+--- a/troca_radio.cpp
++++ b/troca_radio.cpp
+@@ -39,7 +39,8 @@ const char *radioSala() { return modoOnline ? sala : ""; }
+ #include <esp_transport.h>
+ #include <esp_transport_ssl.h>
+ #include <esp_transport_ws.h>
+-#include <esp_wifi.h>
++#include <esp_wifi.h>
++#include "progressi_ble.h"
+ 
+ #define FILA 8
+ #define TAM 256
+@@ -206,6 +207,7 @@ bool radioLigaOnline(const char *codigo, bool anf) {
+ 
+ bool radioLiga() {
+   if (ligado) return true;
++  progressiLibera();
+   WiFi.mode(WIFI_STA);
+   WiFi.disconnect();
+   esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);

@@ -1,0 +1,31 @@
+# Diario TamaPoke
+
+App per Android che legge i progressi di un TamaPoke (Precious Edition 1.67) via Bluetooth, più il firmware modificato che glieli invia. L'app può solo leggere: non cambia nulla nella partita.
+
+## Pubblicarlo
+
+1. Crea un repository **pubblico** su GitHub, con ramo `main`.
+2. In **Settings > Pages**, alla voce **Source**, scegli **GitHub Actions**.
+3. Carica tutto il contenuto di questa cartella, compresa la cartella `.github` (su Mac è nascosta: Cmd+Maiusc+punto per vederla).
+4. Nella scheda **Actions** aspetta che "Compila e pubblica" finisca.
+
+Avrai due indirizzi:
+
+- `https://TUONOME.github.io/NOMEREPO/` è l'app: aprila con Chrome su Android, poi menu > Aggiungi a schermata Home.
+- `https://TUONOME.github.io/NOMEREPO/installa/` installa il firmware: aprila con Chrome o Edge dal computer.
+
+## Prima di installare il firmware
+
+- Porta il TamaPoke alla versione ufficiale 1.67, scheda SD compresa.
+- **Non selezionare "Erase device"**: cancella la partita.
+- Per tornare indietro, installa il file `atualizacao.bin` ufficiale all'indirizzo `0x10000`, come spiega il manuale di TamaPoke.
+
+## Come funziona
+
+- Il Bluetooth si accende circa 8 secondi dopo lo schermo e si spegne 30 secondi dopo che lo schermo si è spento, se nessun telefono è collegato. Il Wi-Fi ha sempre la precedenza.
+- Non c'è un codice di accoppiamento: chi è vicino e conosce il servizio può leggere i dati di gioco, soprannomi compresi.
+- Il diario resta sul telefono. Esportalo ogni tanto dalla scheda Diario.
+
+## Crediti
+
+Firmware di base: [foulusama37/TamaPoke](https://github.com/foulusama37/TamaPoke), da [socquique/TamaPoke](https://github.com/socquique/TamaPoke), codice MIT. La grafica del gioco segue le licenze indicate in quel progetto, solo per uso personale e non commerciale. Carattere: Bricolage Grotesque (OFL). Pokémon è un marchio di Nintendo, Game Freak e Creatures: questo è un progetto amatoriale non affiliato.

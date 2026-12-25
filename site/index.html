@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Diario TamaPoke</title>
+<meta name="description" content="I progressi del tuo TamaPoke, letti via Bluetooth">
+<meta name="theme-color" content="#12262b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icona-192.png">
+<link rel="stylesheet" href="stile.css">
+</head>
+<body>
+<header>
+  <div><h1>Diario</h1><p id="stato" role="status">Non collegato</p></div>
+  <button id="collega" class="primario">Collega</button>
+</header>
+<div id="avviso" hidden></div>
+<main id="vista"></main>
+<nav aria-label="Sezioni">
+  <button data-v="oggi">Oggi</button>
+  <button data-v="dex">Pokédex</button>
+  <button data-v="medaglie">Medaglie</button>
+  <button data-v="diario">Diario</button>
+</nav>
+<script src="dati.js"></script>
+<script src="logica.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
