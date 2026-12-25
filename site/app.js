@@ -33,7 +33,14 @@ async function scarica(){
   scaricaRicordi();
 }
 function salva(){if(esempio)return;try{localStorage.setItem(CHIAVE,JSON.stringify(db))}catch{avvisa('Il telefono non ha salvato i dati: esporta una copia dal Diario.')}}
-function avvisa(t){$('#avviso').hidden=!t;$('#avviso').innerHTML=t?'<div><p>'+esc(t)+'</p><button data-a="zitto" aria-label="Chiudi avviso">×</button></div>':''}
+let spegni;
+function avvisa(t){
+  const e=$('#avviso');clearTimeout(spegni);e.hidden=!t;
+  // popover: resta visibile anche sopra una scheda aperta
+  try{if(e.matches(':popover-open'))e.hidePopover();if(t)e.showPopover()}catch{}
+  if(t&&document.querySelector('dialog[open]'))spegni=setTimeout(()=>avvisa(''),7000);
+  e.innerHTML=t?'<div><p>'+esc(t)+'</p><button data-a="zitto" aria-label="Chiudi avviso">×</button></div>':'';
+}
 const giorno=t=>t?new Date(t).toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'2-digit'}):'';
 const num=n=>n.toLocaleString('it-IT');
 function aggiornaStato(){
@@ -43,7 +50,7 @@ function aggiornaStato(){
 }
 
 // ---------- Bluetooth
-const VERSIONE='9';
+const VERSIONE='10';
 let passi=[];
 const passo=t=>{passi.push(new Date().toLocaleTimeString('it-IT')+' '+t);passi=passi.slice(-12);const d=$('#passi');if(d)d.textContent=passi.join('\n')};
 const entro=(p,ms,t)=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(Error('tempo scaduto: '+t)),ms))]);
@@ -52,7 +59,7 @@ async function collega(){
   passo('Pulsante premuto');
   if(!chrs)avvisa('');
   if(navigator.brave&&!(await navigator.bluetooth?.getAvailability?.().catch(()=>false))){passo('Brave ha il Bluetooth disattivato');avvisa('Brave tiene spento il Bluetooth per i siti. Apri brave://flags, cerca Web Bluetooth, scegli Enabled e riavvia Brave. Oppure usa Google Chrome.');return}
-  if(!navigator.bluetooth){passo('Il browser non offre il Bluetooth');avvisa(/iPhone|iPad/.test(navigator.userAgent)?'Su iPhone e iPad i browser non possono usare il Bluetooth: qui funziona solo internet.':'Questo browser non può usare il Bluetooth. Apri l\u2019app con Google Chrome: Firefox, Brave e i browser dentro altre app non vanno bene.');return}
+  if(!navigator.bluetooth){passo('Il browser non offre il Bluetooth');avvisa(/iPhone|iPad/.test(navigator.userAgent)?'Su iPhone e iPad i browser non possono usare il Bluetooth: qui funziona solo internet.':'Questo browser non può usare il Bluetooth. Apri l\u2019app con Google Chrome, oppure con Brave dopo aver attivato Web Bluetooth in brave://flags.');return}
   const b=$('#collega');b.disabled=true;
   try{
     if(!chrs){
@@ -116,12 +123,32 @@ async function prendiRicordi(){
   finally{prendendo=false;stadio='';aggiornaStato();if(fatte&&!$('#scheda').open&&document.activeElement?.id!=='q')disegna()}
   return fatte;
 }
-async function scatta(){
-  if(!canali){avvisa(chrs?'Per le istantanee serve l’ultimo firmware del Diario.':'Per scattare devi essere vicino al TamaPoke e collegato via Bluetooth.');return}
-  const b=$('[data-a=scatta]');if(b)b.disabled=true;let n=0;avvisa('');stadio='Scatto…';aggiornaStato();
-  try{await canali[1].writeValue(new Uint8Array([1]));for(let i=0;i<5&&!n;i++){await new Promise(r=>setTimeout(r,2500));n=await prendiRicordi()}}catch{}
-  stadio='';aggiornaStato();const c=$('[data-a=scatta]');if(c)c.disabled=false;
-  if(n){const k=vivi()[0]?.[0];if(k)vediRicordo(k)}else avvisa('Il TamaPoke non ha mandato la foto. Controlla che lo schermo sia acceso e che la scheda SD sia inserita.');
+const pausa=ms=>new Promise(r=>setTimeout(r,ms));
+let scattando=false;
+// Con una specie (dalla sua scheda) la foto diventa l'immagine di quella figurina.
+async function scatta(sp=0){
+  if(scattando)return;
+  if(sp&&foto.has(sp)&&!confirm('Sostituire l’immagine attuale di questa figurina?'))return;
+  scattando=true;avvisa('');
+  const testo=t=>{const b=$(sp?'#scheda [data-a=scattaqui]':'main [data-a=scatta]');if(b){b.disabled=!!t;b.textContent=t||'Scatta adesso'}};
+  try{
+    if(!chrs){testo('Mi collego…');await collega();if(!chrs)return}
+    if(!canali){avvisa('Per le istantanee serve l’ultimo firmware del Diario.');return}
+    testo('Preparo…');
+    for(let i=0;i<40&&prendendo;i++)await pausa(500);
+    await prendiRicordi();   // prima gli arretrati: cosi' la prossima nuova e' la nostra
+    const prima=new Set(ricordi.keys());let k;
+    testo('Scatto…');await canali[1].writeValue(new Uint8Array([1]));
+    for(let i=0;i<6&&!k;i++){await pausa(2500);await prendiRicordi();k=[...ricordi.keys()].filter(x=>!prima.has(x)).sort((a,b)=>parseInt(b)-parseInt(a))[0]}
+    if(!k){avvisa('Il TamaPoke non ha mandato la foto. Controlla che lo schermo sia acceso e che la scheda SD sia inserita.');return}
+    if(!sp){vediRicordo(k);return}
+    const v=ricordi.get(k);
+    if(v.sp!==sp)await aggiungiRicordo(k,{blob:v.blob,sp,lv:0,t:v.t});
+    await salvaFoto(sp,v.blob);
+    if($('#scheda').open&&aperta===sp)scheda(sp);
+    disegna();avvisa('Fatto: l’istantanea è nella figurina e nel Diario.');
+  }catch{avvisa('Scatto non riuscito. Avvicina il telefono al TamaPoke e riprova.')}
+  finally{scattando=false;testo('')}
 }
 async function scaricaRicordi(){
   if(!rete||prendendo||esempio)return;prendendo=true;const n=rete,h={Authorization:'Bearer '+n.r},base=n.u.replace(/foto$/,'ricordi');let fatte=0;
@@ -279,7 +306,7 @@ function scheda(sp){
   d.innerHTML=`<button class="chiudi" data-a="chiudi" aria-label="Chiudi">×</button>${p?`<div class="scena"><div class="carta${s?' shiny':''}" style="--t:${tinta(sp)}">${arte(sp)}<div class="piede"><h2>${esc(NOMI[sp-1])}</h2><p>N. ${sp}${s?' ★ Shiny':''}</p><div class="tipi">${etichette(sp)}</div></div></div></div>`:`<div class="grande-vuota"><b>${sp}</b><h2>${esc(NOMI[sp-1])}</h2><p>${bit(f.visti,sp)?'L’hai visto, ma non è ancora tuo':'Figurina mancante'}</p><div class="tipi">${etichette(sp)}</div></div>`}
   <div class="info">${p?riga('Nell’album',db.dexData[sp]?'dal '+giorno(db.dexData[sp]):'da prima dell’app'):''}${mio?riga('L’hai cresciuto fino al','livello '+mio.lv.at(-1)[1]):''}</div>
   ${c.length>1?`<h3>Evoluzioni</h3><div class="linea">${c.map(x=>bit(f.reg,x)?figurina(x,{shiny:bit(f.shiny,x)}):casella(x)).join('')}</div>`:''}
-  ${p?`<div class="gruppo centro"><button class="primario" data-a="foto">${foto.has(sp)?'Cambia foto':'Aggiungi una foto'}</button>${foto.has(sp)?'<button class="secondario" data-a="togli">Togli foto</button>':''}</div>`:''}`;
+  ${p?`<div class="gruppo centro"><button class="primario" data-a="foto">${foto.has(sp)?'Cambia foto':'Aggiungi una foto'}</button><button class="secondario" data-a="scattaqui">Scatta adesso</button>${foto.has(sp)?'<button class="secondario" data-a="togli">Togli foto</button>':''}</div><p class="quieto centro" style="margin-top:12px">Per scattare, apri la schermata che vuoi sul TamaPoke e poi premi il pulsante.</p>`:''}`;
   if(!d.open)d.showModal();d.scrollTop=0;
 }
 
@@ -342,6 +369,7 @@ document.addEventListener('click',async e=>{
   if(a==='chiudi')$('#scheda').close();
   if(a==='link'&&rete){const l=location.origin+location.pathname+'#'+new URLSearchParams({u:rete.u,r:rete.r});try{await navigator.clipboard.writeText(l);avvisa('Link copiato: incollalo nella barra degli indirizzi dell’altro browser. Non condividerlo, chi lo ha vede i tuoi progressi.')}catch{prompt('Copia questo link:',l)}}
   if(a==='scatta')scatta();
+  if(a==='scattaqui')scatta(aperta);
   const kk=e.target.closest('[data-k]')?.dataset.k,ric=kk&&ricordi.get(kk);
   if(a==='usa'&&ric){try{await salvaFoto(ric.sp,ric.blob);scheda(ric.sp);disegna()}catch{}}
   if(a==='condividi'&&ric){const f=new File([ric.blob],'tamapoke-'+kk+'.jpg',{type:'image/jpeg'});if(navigator.canShare?.({files:[f]}))navigator.share({files:[f]}).catch(()=>{});else{const l=document.createElement('a');l.href=ric.url;l.download=f.name;l.click()}}
