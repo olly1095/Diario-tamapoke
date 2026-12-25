@@ -12,7 +12,7 @@ async function conSeriale(lavoro){
   const ciclo=(async()=>{try{for(;;){const{value,done}=await r.read();if(done)break;testo=(testo+dec.decode(value,{stream:true})).slice(-20000)}}catch{}chiuso=true})();
   const aspetta=async(re,ms)=>{const fine=Date.now()+ms;while(Date.now()<fine&&!chiuso){const m=re.exec(testo);if(m)return m;await attesa(100)}return null};
   const manda=async t=>{testo='';await w.write(new TextEncoder().encode(t+'\n'))};
-  try{return await lavoro(manda,aspetta)}
+  try{return await lavoro(manda,aspetta,()=>testo)}
   finally{await r.cancel().catch(()=>{});await ciclo;r.releaseLock();w.releaseLock();await p.close().catch(()=>{})}
 }
 // Il TamaPoke taglia le righe oltre i 64 caratteri circa: con un indirizzo dentro
@@ -28,7 +28,7 @@ $('#vai').onclick=async()=>{
   b.disabled=true;
   try{
     // prima la porta (serve il clic), poi i controlli
-    await conSeriale(async(manda,aspetta)=>{
+    await conSeriale(async(manda,aspetta,tutto)=>{
       dici('Controllo il server…');
       const ok=await fetch(base.origin+'/').then(r=>r.text()).then(t=>t==='Diario TamaPoke').catch(()=>false);
       if(!ok)throw Error('A questo indirizzo non risponde il server del Diario. Controlla di averlo copiato bene; se lo hai appena creato, aspetta un minuto e riprova.');
@@ -52,7 +52,7 @@ $('#vai').onclick=async()=>{
       dici('Configurazione salvata. Aspetto il primo invio, può volerci un minuto…');
       await manda('DIARIO ORA');
       let codice=null;
-      for(const fine=Date.now()+90000;Date.now()<fine;){
+      for(const fine=Date.now()+120000;Date.now()<fine;){
         const e=await aspetta(/\[diario\] [^\r\n(]+\((-?\d+)\)/,4000);
         if(e)codice=e[1];
         const r=await fetch(url,{headers:{Authorization:'Bearer '+lettura},cache:'no-store'}).catch(()=>null);
@@ -60,7 +60,10 @@ $('#vai').onclick=async()=>{
         if(codice)break;
       }
       if(!codice)dici('Configurazione salvata. Il primo invio non è ancora partito: succede durante una lotta o se il Wi-Fi è occupato. Il TamaPoke riproverà da solo.');
-      else dici('Configurazione salvata, ma il primo invio non è riuscito (codice '+codice+'). '+(+codice<=-10&&+codice>-20?'Controlla il Wi-Fi nelle impostazioni del gioco.':'Riproverà tra 10 minuti.'),'male');
+else{
+        const n=+codice,d=[...tutto().matchAll(/p\d tls=\S+ mem=\S+/g)].map(m=>m[0]).join(' · ');
+        dici('Configurazione salvata, ma il primo invio non è riuscito. '+(n<=-10&&n>-20?'Controlla il Wi-Fi nelle impostazioni del gioco.':n===-40?'Il TamaPoke è sul Wi-Fi, ma non trova il server: controlla che la rete abbia internet.':'Riproverà tra 10 minuti.')+' Dettagli: codice '+codice+(d?' · '+d:''),'male');
+      }
     });
   }catch(e){
     if(e.name==='NotFoundError')dici('Nessuna porta scelta.');
