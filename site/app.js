@@ -43,7 +43,7 @@ function aggiornaStato(){
 }
 
 // ---------- Bluetooth
-const VERSIONE='8';
+const VERSIONE='9';
 let passi=[];
 const passo=t=>{passi.push(new Date().toLocaleTimeString('it-IT')+' '+t);passi=passi.slice(-12);const d=$('#passi');if(d)d.textContent=passi.join('\n')};
 const entro=(p,ms,t)=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(Error('tempo scaduto: '+t)),ms))]);
@@ -51,6 +51,7 @@ async function collega(){
   if($('#collega').disabled){avvisa('Sto già provando a collegarmi, aspetta qualche secondo.');return}
   passo('Pulsante premuto');
   if(!chrs)avvisa('');
+  if(navigator.brave&&!(await navigator.bluetooth?.getAvailability?.().catch(()=>false))){passo('Brave ha il Bluetooth disattivato');avvisa('Brave tiene spento il Bluetooth per i siti. Apri brave://flags, cerca Web Bluetooth, scegli Enabled e riavvia Brave. Oppure usa Google Chrome.');return}
   if(!navigator.bluetooth){passo('Il browser non offre il Bluetooth');avvisa(/iPhone|iPad/.test(navigator.userAgent)?'Su iPhone e iPad i browser non possono usare il Bluetooth: qui funziona solo internet.':'Questo browser non può usare il Bluetooth. Apri l\u2019app con Google Chrome: Firefox, Brave e i browser dentro altre app non vanno bene.');return}
   const b=$('#collega');b.disabled=true;
   try{
@@ -250,7 +251,7 @@ function diario(){
   const foto=vivi();
   const rullino=`<h2 class="primo">Istantanee</h2>${foto.length?`<div class="rullino">${foto.slice(0,60).map(tondo).join('')}</div>`:'<p class="quieto">Il TamaPoke scatta da solo quando registra una specie nuova. Puoi anche scattare tu.</p>'}<div class="gruppo"><button class="secondario" data-a="scatta">Scatta adesso</button></div>`;
   return `${rullino}${gg.length>1?`<h2>L’album cresce</h2><div class="foglio">${curva(gg,[],'Figurine')}</div>`:''}<h2>I tuoi Pokémon</h2>${l.map((a,i)=>`<details class="all" style="--t:${tinta(a.sp)};--i:${Math.min(i,12)}"><summary>${figurina(a.sp,{tag:'span',shiny:a.shiny,form:a.form})}<span class="chi"><b>${esc(a.nick||nome(a.sp,a.form))}${segni(a)}</b><small>${a.titolare?'Con te adesso':a.inSquadra?'In squadra':'Fuori squadra, visto il '+giorno(a.visto)}</small></span><span class="lvl">Lv. ${a.lv.at(-1)[1]}</span></summary>${curva(a.lv,a.ev.filter(e=>e[1]==='evo').map(e=>[e[0],e[3]]),'Livello')}<ol>${a.ev.map(ev).join('')}</ol></details>`).join('')||'<p>Il primo Pokémon comparirà quando l’uovo si schiude.</p>'}
-  <h2>Collegamento</h2><p class="quieto">${rete?'Internet attivo: vedi i progressi anche lontano dal TamaPoke.':'Solo Bluetooth. Per vedere i progressi anche fuori casa, <a href="internet/">configura internet dal computer</a>.'}</p><div class="gruppo"><button class="secondario" data-a="collega">Leggi via Bluetooth</button>${rete?'<button class="secondario" data-a="scollega">Togli internet</button>':''}</div>
+  <h2>Collegamento</h2><p class="quieto">${rete?'Internet attivo: vedi i progressi anche lontano dal TamaPoke.':'Solo Bluetooth. Per vedere i progressi anche fuori casa, <a href="internet/">configura internet dal computer</a>.'}</p><div class="gruppo"><button class="secondario" data-a="collega">Leggi via Bluetooth</button>${rete?'<button class="secondario" data-a="link">Copia link per un altro browser</button><button class="secondario" data-a="scollega">Togli internet</button>':''}</div>
   <details class="foglio diagnosi"><summary>Diagnosi Bluetooth</summary>${diagnosi()}</details>
   <h2>Copia di sicurezza</h2><p class="quieto">La storia e le foto sono solo su questo telefono. Esportale prima di cambiarlo o di cancellare i dati di Chrome.</p><div class="gruppo"><button class="secondario" data-a="esporta">Esporta</button><button class="secondario" data-a="importa">Importa</button></div><p class="quieto" style="margin-top:20px">Firmware ${esc(db.foto.p.fw)||'sconosciuto'}</p>`;
 }
@@ -339,6 +340,7 @@ document.addEventListener('click',async e=>{
   if(a==='collega'){if(chrs)avvisa('Sei già collegato via Bluetooth: aggiorno i dati.');collega()}
   if(a==='scarica')scarica();
   if(a==='chiudi')$('#scheda').close();
+  if(a==='link'&&rete){const l=location.origin+location.pathname+'#'+new URLSearchParams({u:rete.u,r:rete.r});try{await navigator.clipboard.writeText(l);avvisa('Link copiato: incollalo nella barra degli indirizzi dell’altro browser. Non condividerlo, chi lo ha vede i tuoi progressi.')}catch{prompt('Copia questo link:',l)}}
   if(a==='scatta')scatta();
   const kk=e.target.closest('[data-k]')?.dataset.k,ric=kk&&ricordi.get(kk);
   if(a==='usa'&&ric){try{await salvaFoto(ric.sp,ric.blob);scheda(ric.sp);disegna()}catch{}}
