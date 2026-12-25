@@ -1,5 +1,5 @@
 diff --git a/TamaPoke.ino b/TamaPoke.ino
-index eed0755..d12bb63 100644
+index eed0755..a508551 100644
 --- a/TamaPoke.ino
 +++ b/TamaPoke.ino
 @@ -26,6 +26,11 @@
@@ -19,7 +19,7 @@ index eed0755..d12bb63 100644
  // Version del firmware. Subir este numero en cada release (y manifest.json para
  // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
 -#define FW_VERSION "1.67"
-+#define FW_VERSION "1.67.10"
++#define FW_VERSION "1.67.11"
  
  // RGB de 8 bits al 565 del panel. Arriba del todo porque una macro es
  // texto: usada antes de esta linea, el compilador no la conoce.
@@ -47,23 +47,50 @@ index eed0755..d12bb63 100644
    if (line.startsWith("GESTOS")) {
      String q = line.substring(6);
 diff --git a/atualiza.cpp b/atualiza.cpp
-index 17f3fbd..67c9edd 100644
+index 17f3fbd..1f24f54 100644
 --- a/atualiza.cpp
 +++ b/atualiza.cpp
-@@ -344,7 +344,11 @@ AtuRes atuChecaVersao(AtuFonte &net, const char *atual, AtuLista *m) {
+@@ -344,7 +344,12 @@ AtuRes atuChecaVersao(AtuFonte &net, const char *atual, AtuLista *m) {
    char lista[128];
    if (gServidor[0]) snprintf(lista, sizeof(lista), "%sota.txt", gServidor);
    else snprintf(lista, sizeof(lista), "%s", ATU_URL_LISTA);
 -  if (!baixaTexto(net, lista, gTxt, ATU_LISTA_MAX, &n)) return ATU_ERRO_REDE;
-+  if (!baixaTexto(net, lista, gTxt, ATU_LISTA_MAX, &n)) {
-+    if (!gServidor[0]) return ATU_ERRO_REDE;
-+    gServidor[0] = 0;   // il server personale non risponde: si prova il sito
-+    if (!baixaTexto(net, ATU_URL_LISTA, gTxt, ATU_LISTA_MAX, &n)) return ATU_ERRO_REDE;
++  bool letta = baixaTexto(net, lista, gTxt, ATU_LISTA_MAX, &n);
++  if (gServidor[0] && (!letta || !atuLeLista(gTxt, n, m))) {
++    gServidor[0] = 0;   // il server personale non risponde o risponde male: si prova il sito
++    letta = baixaTexto(net, ATU_URL_LISTA, gTxt, ATU_LISTA_MAX, &n);
 +  }
++  if (!letta) return ATU_ERRO_REDE;
    if (!atuLeLista(gTxt, n, m)) return ATU_ERRO_LISTA;
    return atuComparaVersao(m->versao, atual) > 0 ? ATU_OK : ATU_EM_DIA;
  }
-@@ -811,6 +815,8 @@ bool atuTrabalhoAcabou(AtuRes *r) {
+@@ -749,6 +754,8 @@ static AtuProgresso gProg;
+ static AtuRes gUltimo = ATU_OK;
+ static bool gTemUltimo = false;
+ static bool gInstalada = false;
++static int gUltimaChecagem = -1;   // -1 = nessuna ricerca da quando e' acceso
++static volatile int gHttp = 0;     // ultimo codice HTTP, per la diagnosi
+ 
+ const char *atuVersaoAtual() { return gAtual; }
+ bool atuDisponivel() { return gNova[0] && atuComparaVersao(gNova, gAtual) > 0; }
+@@ -760,6 +767,8 @@ AtuProgresso *atuProgresso() { return &gProg; }
+ AtuRes atuUltimoResultado() { return gTemUltimo ? gUltimo : ATU_OK; }
+ void atuZeraResultado() { gTemUltimo = false; }
+ bool atuInstalada() { return gInstalada; }
++int atuUltimaChecagem() { return gUltimaChecagem; }
++int atuHttp() { return gHttp; }
+ 
+ static void guardaNova(const char *v, uint32_t bytes) {
+   strncpy(gNova, v, sizeof(gNova) - 1);
+@@ -778,6 +787,7 @@ static void guardaNova(const char *v, uint32_t bytes) {
+ }
+ 
+ static void registraChecagem(AtuRes r) {
++  gUltimaChecagem = (int)r;
+   if (r == ATU_OK) {
+     uint64_t b = gLista->fwTam;
+     for (int i = 0; i < gLista->n; i++) b += gLista->arq[i].tam;
+@@ -811,6 +821,8 @@ bool atuTrabalhoAcabou(AtuRes *r) {
  #include <esp_heap_caps.h>
  #include <Update.h>
  #include <esp_ota_ops.h>
@@ -72,7 +99,7 @@ index 17f3fbd..67c9edd 100644
  
  // Os certificados raiz que o nucleo ja traz (o pacote "full" do IDF):
  // conferimos de verdade o github.com, sem guardar certificado nosso que
-@@ -827,7 +833,10 @@ class FonteHttps : public AtuFonte {
+@@ -827,7 +839,10 @@ class FonteHttps : public AtuFonte {
    bool aberto = false;
  
   public:
@@ -84,7 +111,7 @@ index 17f3fbd..67c9edd 100644
    bool abre(const char *url, int32_t *tam) override {
      fecha();
      http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-@@ -840,7 +849,23 @@ class FonteHttps : public AtuFonte {
+@@ -840,7 +855,24 @@ class FonteHttps : public AtuFonte {
      http.setReuse(false);
      bool seguro = strncmp(url, "https://", 8) == 0;
      if (!http.begin(seguro ? (NetworkClient &)cli : plano, url)) return false;
@@ -106,11 +133,12 @@ index 17f3fbd..67c9edd 100644
 +      }
 +      c = http.GET();
 +    }
++    gHttp = c;
      if (c != 200) {
        char tls[96] = "";
        if (seguro) cli.lastError(tls, sizeof(tls));
 diff --git a/atualiza.h b/atualiza.h
-index 2ba0adf..99fb0fd 100644
+index 2ba0adf..1d244aa 100644
 --- a/atualiza.h
 +++ b/atualiza.h
 @@ -33,8 +33,8 @@
@@ -124,6 +152,15 @@ index 2ba0adf..99fb0fd 100644
  #define ATU_SD_MAX 256
  #define ATU_LISTA_MAX 32768                    // o ota.txt inteiro
  #define ATU_GRANDE (64UL * 1024UL * 1024UL)    // mais que isso: o zip pelo PC
+@@ -130,6 +130,8 @@ bool atuTrabalhoAcabou(AtuRes *r);    // true uma vez, quando termina
+ bool atuTrabalhando();
+ AtuTrabalho atuTrabalhoTipo();
+ AtuProgresso *atuProgresso();
++int atuUltimaChecagem();   // esito dell'ultima ricerca (AtuRes), -1 = nessuna
++int atuHttp();             // ultimo codice HTTP della ricerca
+ AtuRes atuUltimoResultado();          // da ultima instalacao (para a tela)
+ void atuZeraResultado();
+ bool atuInstalada();                  // instalou: falta reiniciar
 diff --git a/progressi_ble.cpp b/progressi_ble.cpp
 new file mode 100644
 index 0000000..628760b
@@ -1460,7 +1497,7 @@ index 0000000..874d36a
 +  ;
 +#endif
 diff --git a/rede.cpp b/rede.cpp
-index 1855564..47c7cca 100644
+index 1855564..380394a 100644
 --- a/rede.cpp
 +++ b/rede.cpp
 @@ -6,6 +6,9 @@
@@ -1473,7 +1510,15 @@ index 1855564..47c7cca 100644
  
  // ================================================================ comum
  // (NVS, fuso e a conta da hora: iguais na placa e no PC)
-@@ -193,6 +196,7 @@ void redeCancela() {
+@@ -166,6 +169,7 @@ static uint32_t desde = 0, ultimoEnvio = 0;
+ static uint8_t envios = 0;
+ static bool viuSemRede = false;
+ static bool udpAberto = false;
++static bool semOra = false;   // l'ora non e' arrivata: l'errore si mostra dopo la ricerca
+ 
+ static const char *const SERVIDORES[] = { "pool.ntp.org", "time.google.com",
+                                           "time.cloudflare.com", "a.st1.ntp.br" };
+@@ -193,6 +197,7 @@ void redeCancela() {
  static bool conecta(bool instala) {
    if (!ssid[0] || redeOcupada() || radioLigado() || atuTrabalhando()) return false;
    WiFi.persistent(false);   // a senha e nossa: o nucleo nao grava a copia dele
@@ -1481,7 +1526,15 @@ index 1855564..47c7cca 100644
    WiFi.mode(WIFI_STA);
    WiFi.setAutoReconnect(false);
    WiFi.begin(ssid, senha[0] ? senha : nullptr);
-@@ -209,6 +213,7 @@ bool redeInstala() { return conecta(true); }
+@@ -200,6 +205,7 @@ static bool conecta(bool instala) {
+   estado = REDE_CONECTANDO;
+   desde = millis();
+   viuSemRede = false;
++  semOra = false;
+   return true;
+ }
+ 
+@@ -209,6 +215,7 @@ bool redeInstala() { return conecta(true); }
  void redeProcura() {
    if (redeOcupada() || radioLigado()) return;
    WiFi.persistent(false);
@@ -1489,7 +1542,27 @@ index 1855564..47c7cca 100644
    WiFi.mode(WIFI_STA);
    WiFi.disconnect();
    WiFi.scanNetworks(true);
-@@ -355,6 +360,7 @@ bool redeLigaSta() {
+@@ -276,7 +283,7 @@ void redeTick(uint32_t agora) {
+     // tarefa termina sozinha). A instalacao leva o tempo que levar.
+     if (acabou || (estado == REDE_VERSAO && passou > 90000)) {
+       desliga();
+-      estado = estado == REDE_VERSAO ? REDE_OK : REDE_PARADA;
++      estado = estado == REDE_VERSAO ? (semOra ? REDE_ERRO_HORA : REDE_OK) : REDE_PARADA;
+     }
+     return;
+   }
+@@ -339,6 +346,10 @@ void redeTick(uint32_t agora) {
+   }
+   if (agora - ultimoEnvio > 2000) {
+     if (envios >= 4) {
++      if (udpAberto) { udp.stop(); udpAberto = false; }
++      desde = agora;
++      semOra = true;
++      if (perguntaVersao()) return;   // l'ora non arriva, ma la versione si puo' chiedere
+       desliga();
+       estado = REDE_ERRO_HORA;
+       return;
+@@ -355,6 +366,7 @@ bool redeLigaSta() {
    if (!ssid[0]) return false;
    redeCancela();
    WiFi.persistent(false);
@@ -1497,6 +1570,40 @@ index 1855564..47c7cca 100644
    WiFi.mode(WIFI_STA);
    WiFi.setAutoReconnect(false);
    WiFi.begin(ssid, senha[0] ? senha : nullptr);
+diff --git a/rede_ui.ino b/rede_ui.ino
+index 67857af..7ff3f84 100644
+--- a/rede_ui.ino
++++ b/rede_ui.ino
+@@ -242,8 +242,14 @@ void renderRedeFuso() {
+ // o botao: verde "Nova versao: vX" quando ha, senao "Procurar versao nova"
+ // (que e o mesmo acerto da hora: ele pergunta a versao na mesma conexao).
+ void renderRedeVersao() {
+-  char leg[48];
++  char leg[96];
+   snprintf(leg, sizeof(leg), T(S_ATU_SUA), atuVersaoAtual());
++  // l'esito dell'ultima ricerca, altrimenti un errore sembrerebbe "nessuna novita'"
++  int chk = atuUltimaChecagem();
++  if (chk > 0 && !redeOcupada() && atuTextoErro((AtuRes)chk)) {
++    if (chk == (int)ATU_EM_DIA) snprintf(leg, sizeof(leg), "v%s: %s", atuVersaoAtual(), atuTextoErro(ATU_EM_DIA));
++    else snprintf(leg, sizeof(leg), "v%s: %s (%d/%d)", atuVersaoAtual(), atuTextoErro((AtuRes)chk), chk, atuHttp());
++  }
+   uint8_t tl = tallaQueCabe(leg, RD_NOVA_LEG_Y, 2, 0);
+   gfx->setTextColor(CARD_SOFT);
+   setSize(tl);
+@@ -852,11 +858,11 @@ void redeSerial(const String &line) {
+ void atuSerialEstado() {
+   AtuProgresso *p = atuProgresso();
+   Serial.printf("atu atual=%s nova=%s bytes=%lu rede=%d trabalhando=%d etapa=%u arq=%u/%u "
+-                "feitos=%lu/%lu resultado=%d instalada=%d\n",
++                "feitos=%lu/%lu resultado=%d checagem=%d http=%d instalada=%d\n",
+                 atuVersaoAtual(), atuDisponivel() ? atuVersaoNova() : "-",
+                 (unsigned long)atuBytesNova(), (int)redeEstado(), (int)atuTrabalhando(),
+                 (unsigned)p->etapa, (unsigned)p->arq, (unsigned)p->narq, (unsigned long)p->feitos,
+-                (unsigned long)p->total, (int)atuUltimoResultado(), (int)atuInstalada());
++                (unsigned long)p->total, (int)atuUltimoResultado(), atuUltimaChecagem(), atuHttp(), (int)atuInstalada());
+ }
+ 
+ void atuSerial(const String &line) {
 diff --git a/troca_radio.cpp b/troca_radio.cpp
 index d7575cf..bdabba9 100644
 --- a/troca_radio.cpp
