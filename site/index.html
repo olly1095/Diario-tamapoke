@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Diario TamaPoke</title>
 <meta name="description" content="I progressi del tuo TamaPoke, letti via Bluetooth">
-<meta name="theme-color" content="#12262b">
+<meta name="theme-color" content="#2a2470">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icona-192.png">
 <link rel="stylesheet" href="stile.css">
@@ -18,13 +18,17 @@
 <div id="avviso" hidden></div>
 <main id="vista"></main>
 <nav aria-label="Sezioni">
-  <button data-v="oggi">Oggi</button>
-  <button data-v="dex">Pokédex</button>
-  <button data-v="medaglie">Medaglie</button>
-  <button data-v="diario">Diario</button>
+  <button data-v="oggi"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 3 3 10v11h6v-6h6v6h6V10Z"/></svg>Oggi</button>
+  <button data-v="dex"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M4 3h7v18H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Zm9 0h7a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-7Zm2 3v4h4V6Z"/></svg>Pokédex</button>
+  <button data-v="medaglie"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M7 2h4l1 3 1-3h4l-2.500 7a6.500 6.500 0 1 1-5 0Zm5 9a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/></svg>Medaglie</button>
+  <button data-v="diario"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M3 19h18v2H3Zm1-3 5-6 4 3 6-8 2 1.500-7.500 10-4-3L6 17.500Z"/></svg>Diario</button>
 </nav>
 <script src="dati.js"></script>
+<dialog id="scheda" aria-label="Figurina"></dialog>
+<dialog id="novita" aria-label="Novità"></dialog>
+<input id="file" type="file" accept="image/*" hidden>
 <script src="logica.js"></script>
+<script src="figurine.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 const $=s=>document.querySelector(s),CHIAVE='diario-tamapoke';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const SVC='7a3e0001-5b1c-4d62-9f0e-7461706f6b65',CHR=[2,3,4].map(n=>'7a3e000'+n+'-5b1c-4d62-9f0e-7461706f6b65');
-let rete=leggiRete(),erroreRete='',db=carica(),vista='oggi',esempio=false,disp=null,chrs=null,timer=null,leggendo=false,filtro={q:'',r:'0',s:'tutti'},quanti=120;
+let rete=leggiRete(),erroreRete='',db=carica(),vista='oggi',esempio=false,disp=null,chrs=null,timer=null,leggendo=false,filtro={q:'',r:'',s:'tutti'},quanti=60;
 
 function carica(){try{const d=JSON.parse(localStorage.getItem(CHIAVE));if(d&&d.v===1&&Array.isArray(d.allevati))return d}catch{}return vuoto()}
 // ---------- internet: indirizzo del server e chiave di sola lettura
@@ -25,8 +25,9 @@ async function scarica(){
     erroreRete='';
     if(rete!==n)return;
     if(esempio){esempio=false;db=carica()}
-    if(q>db.quando){registra(db,f,q);salva()}
+    if(q>db.quando){aggiungi(f,q);salva()}
     if(document.activeElement?.id!=='q')disegna();
+    apriNovita();
   }catch(e){erroreRete=/firmware|incompleti/.test(e?.message)?e.message:'Server non raggiungibile'}
   finally{leggendo=false;aggiornaStato()}
 }
@@ -70,78 +71,134 @@ async function leggi(){
     const c=chrs,v=[];for(const x of c)v.push(await x.readValue());
     const f=leggiFoto(...v);
     if(esempio){esempio=false;db=carica()}
-    registra(db,f);salva();aggiornaStato();
+    aggiungi(f,Date.now());salva();aggiornaStato();
     // non ridisegnare mentre si scrive nella ricerca
     if(document.activeElement?.id!=='q')disegna();
+    apriNovita();
   }finally{leggendo=false}
 }
 
 // ---------- schermate
 const tinta=sp=>TINTA[TIPI[sp-1]?.[0]||0];
-const tipi=sp=>TIPI[sp-1].filter(Boolean).map(t=>TIPO[t]).join(' / ');
 const segni=m=>(m.shiny?' ★':'')+(m.sesso?(m.femmina?' ♀':' ♂'):'');
-function vuotoHtml(){if(rete)return `<section class="vuoto"><h2>Internet è configurato</h2><p>I progressi compariranno qui dopo il primo invio del TamaPoke. Tienilo acceso, vicino al Wi-Fi e fuori dalle lotte.</p><div class="gruppo"><button class="primario" data-a="scarica">Controlla adesso</button><button class="secondario" data-a="collega">Leggi via Bluetooth</button></div></section>`;return `<section class="vuoto"><h2>Collega il tuo TamaPoke</h2><ol><li>Accendi lo schermo del TamaPoke e aspetta una decina di secondi.</li><li>Tieni acceso il Bluetooth del telefono.</li><li>Tocca Collega e scegli TamaPoke.</li></ol><div class="gruppo"><button class="primario" data-a="collega">Collega</button><button class="secondario" data-a="esempio">Prova con dati di esempio</button></div><p class="quieto" style="margin-top:20px">Serve il firmware con il Bluetooth. <a href="installa/">Installalo dal computer</a><br>Vuoi vedere i progressi anche fuori casa? <a href="internet/">Configura internet</a></p></section>`}
-
-function anello(p){
-  const V=[['Cibo',p.cibo],['Gioia',p.gioia],['Energia',p.energia],['Igiene',p.igiene]],R=88,L=2*Math.PI*R,q=L/4,g=14;
-  const archi=V.map(([,v],i)=>{const t=q-g,a=`cx="100" cy="100" r="${R}" fill="none" stroke-width="11" stroke-linecap="round" transform="rotate(${i*90-90+g/2/L*360} 100 100)"`;
-    return `<circle ${a} stroke="var(--pista)" stroke-dasharray="${t} ${L}"/>`+(v>0?`<circle ${a} stroke="${v<35?'var(--male)':'var(--tinta)'}" stroke-dasharray="${Math.max(.1,t*v/100)} ${L}"/>`:'')}).join('');
-  const centro=p.uovo?`<h2>Uovo</h2><p>Non si è ancora schiuso</p>`:`<p>${esc(p.nick?nome(p.sp,p.form):'N. '+p.sp)}${segni(p)}</p><h2>${esc(p.nick||nome(p.sp,p.form))}</h2><div class="num">Lv. ${p.lv}</div><p>${p.dorme?'Sta dormendo':p.evolve?'Pronto a evolversi':tipi(p.sp)}</p>`;
-  return `<div class="tondo"><svg viewBox="0 0 200 200" aria-hidden="true">${archi}</svg><div class="centro">${centro}</div></div><div class="legenda">${V.map(([n,v])=>`<div class="${v<35?'basso':''}"><b>${v}</b>${n}</div>`).join('')}</div>`;
+const etichette=sp=>TIPI[sp-1].filter(Boolean).map(t=>`<span class="tipo" style="--t:${TINTA[t]}">${simbolo(t)}${TIPO[t]}</span>`).join('');
+function vuotoHtml(){
+  const mazzo=`<div class="mazzo" aria-hidden="true">${[133,25,7].map(n=>figurina(n,{tag:'span',shiny:n===7})).join('')}</div>`;
+  if(rete)return `<section class="vuoto">${mazzo}<h2>L’album è pronto</h2><p>Le figurine compariranno dopo il primo invio del TamaPoke. Tienilo acceso, vicino al Wi-Fi e fuori dalle lotte.</p><div class="gruppo"><button class="primario" data-a="scarica">Controlla adesso</button><button class="secondario" data-a="collega">Leggi via Bluetooth</button></div></section>`;
+  return `<section class="vuoto">${mazzo}<h2>Inizia il tuo album</h2><ol><li>Accendi lo schermo del TamaPoke e aspetta una decina di secondi.</li><li>Tieni acceso il Bluetooth del telefono.</li><li>Tocca Collega e scegli TamaPoke.</li></ol><div class="gruppo"><button class="primario" data-a="collega">Collega</button><button class="secondario" data-a="esempio">Prova con dati di esempio</button></div><p class="quieto" style="margin-top:20px">Serve il firmware del Diario. <a href="installa/">Installalo dal computer</a><br>Vuoi vedere i progressi anche fuori casa? <a href="internet/">Configura internet</a></p></section>`;
 }
 function eta(min){const g=Math.floor(min/1440),h=Math.floor(min%1440/60);return g?`${g} g ${h} h`:h?`${h} h`:`${min} min`}
 const riga=(a,b)=>`<div class="riga"><span>${a}</span><span>${b}</span></div>`;
+const barra=(v,x='')=>`<div class="barra ${x}"><i style="--v:${Math.max(0,Math.min(100,v))}%"></i></div>`;
+
+function carta(m,sotto=''){
+  const c=catena(m.sp);
+  return `<div class="scena"><div class="carta${m.shiny?' shiny':''}" style="--t:${tinta(m.sp)}">${arte(m.sp)}<div class="lv"><small>Lv.</small>${m.lv}</div><div class="piede"><h2>${esc(m.nick||nome(m.sp,m.form))}</h2><p>${m.nick?esc(nome(m.sp,m.form)):'N. '+m.sp}${segni(m)}</p><div class="tipi">${etichette(m.sp)}</div>${c.length>1?`<div class="stadi" role="img" aria-label="Stadio ${c.indexOf(m.sp)+1} di ${c.length}">${c.map(x=>`<i class="${c.indexOf(x)<=c.indexOf(m.sp)?'si':''}"></i>`).join('')}</div>`:''}</div></div></div>${sotto}`;
+}
+function bisogni(p){
+  const L=2*Math.PI*26;
+  return `<div class="bisogni">${[['Cibo',p.cibo],['Gioia',p.gioia],['Energia',p.energia],['Igiene',p.igiene]].map(([n,v],i)=>`<div class="${v<35?'basso':''}" style="--i:${i}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="26"/><circle class="arco" cx="32" cy="32" r="26" style="--l:${L};--v:${L*(1-v/100)}"/></svg><b data-n="${v}">${v}</b><span>${n}</span></div>`).join('')}</div>`;
+}
 function oggi(){
-  const {p,squadra}=db.foto;let h=anello(p);
+  const {p,squadra}=db.foto;let h='';
+  if(p.uovo)h+=`<div class="scena"><div class="uovo"><i></i></div></div><h2 class="centro">Un uovo da scoprire</h2><p class="centro quieto">La prossima figurina è ancora qui dentro.</p>`;
+  else h+=carta(p,p.dorme||p.evolve?`<p class="stato-pet">${p.evolve?'Pronto a evolversi! Tocca il pulsante sul TamaPoke':'Sta dormendo'}</p>`:'');
+  h+=bisogni(p);
   if(!p.uovo){
     const a=p.lv**3,b=(p.lv+1)**3,pc=p.lv>=100?100:Math.max(0,Math.min(100,(p.exp-a)/(b-a)*100)),[ev,el]=EVO[p.sp-1];
-    h+=`<h2>Crescita</h2><div class="righe"><div style="padding:14px 0"><div style="display:flex;justify-content:space-between;margin-bottom:8px"><span>${p.lv>=100?'Livello massimo':'Verso il livello '+(p.lv+1)}</span><b>${Math.floor(pc)}%</b></div><div class="barra"><i style="width:${pc}%"></i></div></div>`
-      +riga('Evoluzione',p.evolve?'Pronta, tocca il pulsante sul TamaPoke':ev?esc(NOMI[ev-1])+(el>0&&el<=100?' dal livello '+el:''):'Forma finale')
-      +riga('Età',eta(p.eta))+riga('PS',p.ps+' / '+p.psMax)+riga('Legame',p.legame)+riga('Peso',p.peso)+riga('Sviste',p.sviste)+`</div>`
-      +`<h2>Statistiche</h2><div class="righe"><table class="tab"><tr><th></th><th>Geni</th><th>Allenamento</th></tr>${['PS','Attacco','Difesa','Att. Speciale','Dif. Speciale','Velocità'].map((n,i)=>`<tr><td>${n}</td><td>${p.geni[i]}%</td><td>${p.allen[i]}</td></tr>`).join('')}</table></div>`;
+    h+=`<h2>Crescita</h2><div class="foglio"><div class="riga su"><span>${p.lv>=100?'Livello massimo':'Verso il livello '+(p.lv+1)}</span><span>${Math.floor(pc)}%</span></div>${barra(pc,'alta')}${riga('Evoluzione',p.evolve?'Pronta':ev?esc(NOMI[ev-1])+(el>0&&el<=100?' dal livello '+el:''):'Forma finale')}${riga('Età',eta(p.eta))}${riga('PS',p.ps+' / '+p.psMax)}${riga('Legame',p.legame)}${riga('Peso',p.peso)}${riga('Sviste',p.sviste)}</div>
+    <h2>Statistiche</h2><div class="foglio stat"><p class="quieto">Allenamento e geni</p>${['PS','Attacco','Difesa','Att. Speciale','Dif. Speciale','Velocità'].map((n,i)=>`<div><span>${n}</span>${barra(p.allen[i])}<b>${p.allen[i]}</b><small>${p.geni[i]}%</small></div>`).join('')}</div>`;
   }
   const altri=squadra.filter(m=>!m.titolare);
-  if(altri.length)h+=`<h2>In squadra</h2><div class="righe">${altri.map(m=>riga(esc(m.nick||nome(m.sp,m.form))+segni(m)+(m.nick?` <span class="quieto">${esc(nome(m.sp,m.form))}</span>`:''),'Lv. '+m.lv)).join('')}</div>`;
-  h+=`<h2>Avventura</h2><div class="righe">${riga('Vittorie',num(p.vittorie))}${riga('Catture',num(p.catture))}${riga('Regione attuale',REGIONI[p.regione]||'?')}${p.palestre.map((n,i)=>n?riga('Sfide vinte a '+REGIONI[i],n):'').join('')}</div>`;
-  return h;
+  if(altri.length)h+=`<h2>In squadra</h2><div class="griglia">${altri.map((m,i)=>figurina(m.sp,{shiny:m.shiny,form:m.form,i,sotto:(m.nick?esc(m.nick)+', ':'')+'Lv. '+m.lv})).join('')}</div>`;
+  return h+`<h2>Avventura</h2><div class="foglio">${riga('Vittorie',num(p.vittorie))}${riga('Catture',num(p.catture))}${riga('Regione attuale',REGIONI[p.regione]||'?')}${p.palestre.map((n,i)=>n?riga('Sfide vinte a '+REGIONI[i],n):'').join('')}</div>`;
 }
+
+const inizio=r=>r>1?FINE_REGIONE[r-2]+1:1;
 function listaDex(){
-  const f=db.foto,da=+filtro.r?(+filtro.r>1?FINE_REGIONE[filtro.r-2]:0)+1:1,a=+filtro.r?FINE_REGIONE[filtro.r-1]:1025,q=filtro.q.trim().toLowerCase(),o=[];
+  const f=db.foto,q=filtro.q.trim().toLowerCase(),r=+filtro.r,tutte=q||filtro.s!=='tutti'&&r===0,da=tutte||!r?1:inizio(r),a=tutte||!r?1025:FINE_REGIONE[r-1],o=[];
   for(let i=da;i<=a;i++){
-    const r=bit(f.reg,i),s=bit(f.shiny,i),v=r||bit(f.visti,i);
-    if(filtro.s==='presi'&&!r||filtro.s==='shiny'&&!s||filtro.s==='visti'&&(!v||r)||filtro.s==='mancano'&&r)continue;
+    const p=bit(f.reg,i),s=bit(f.shiny,i),v=p||bit(f.visti,i);
+    if(filtro.s==='presi'&&!p||filtro.s==='shiny'&&!s||filtro.s==='visti'&&(!v||p)||filtro.s==='mancano'&&p)continue;
     if(q&&!NOMI[i-1].toLowerCase().includes(q)&&String(i)!==q)continue;
-    o.push(`<li class="${r?'':'no'}" style="--t:${tinta(i)}"><small>${String(i).padStart(4,'0')}</small><b>${esc(NOMI[i-1])}</b><small>${s?'<span class="sh">★ Shiny</span> ':''}${r?(db.dexData[i]?giorno(db.dexData[i]):s?'':'Registrato'):v?'Visto':'Mai visto'}</small></li>`);
+    o.push([i,p,s,v]);
   }
-  return (o.length?`<p class="quieto" style="margin-bottom:8px">${num(o.length)} specie</p><ul class="dex">${o.slice(0,quanti).join('')}</ul>`:'<p class="quieto">Nessuna specie con questi filtri.</p>')+(o.length>quanti?'<div class="gruppo"><button class="secondario" data-a="altri">Mostra altre</button></div>':'');
+  const vedi=o.slice(0,quanti);
+  return (o.length?`<div class="griglia">${vedi.map(([i,p,s,v],k)=>p?figurina(i,{shiny:s,i:k}):casella(i,v)).join('')}</div>`:'<p class="quieto centro">Nessuna figurina con questi filtri.</p>')+(o.length>quanti?'<div class="gruppo centro"><button class="secondario" data-a="altri">Mostra altre</button></div>':'');
 }
 function dex(){
-  const f=db.foto,n=conta(f.reg),opt=(v,t,k)=>`<option value="${v}" ${filtro[k]===v?'selected':''}>${t}</option>`;
-  return `<div class="serie"><span class="num">${num(n)}</span><span>registrati su 1.025<br><span class="sh">★ ${conta(f.shiny)} shiny</span></span></div><div class="barra" style="margin-top:10px"><i style="width:${n/10.25}%"></i></div>
-  <div class="filtri"><input id="q" type="search" placeholder="Cerca nome o numero" aria-label="Cerca nome o numero" value="${esc(filtro.q)}"><select id="r" aria-label="Regione">${opt('0','Tutte le regioni','r')}${REGIONI.map((x,i)=>opt(String(i+1),x,'r')).join('')}</select><select id="s" aria-label="Stato">${[['tutti','Tutti'],['presi','Registrati'],['shiny','Shiny'],['visti','Solo visti'],['mancano','Mancanti']].map(x=>opt(...x,'s')).join('')}</select></div><div id="lista">${listaDex()}</div>`;
+  const f=db.foto,n=conta(f.reg),cop=REGIONI.map((x,i)=>{let c=0;const da=inizio(i+1),a=FINE_REGIONE[i];for(let k=da;k<=a;k++)if(bit(f.reg,k))c++;return[x,c,a-da+1]});
+  return `<div class="testa"><div><span class="gigante" data-n="${n}">${num(n)}</span><span>figurine<br>su 1.025</span></div><div class="olo"><span class="gigante" data-n="${conta(f.shiny)}">${conta(f.shiny)}</span><span>shiny</span></div></div>${barra(n/10.25)}
+  <div class="pagine" role="group" aria-label="Regione">${cop.map(([x,c,t],i)=>`<button data-r="${i+1}" aria-pressed="${filtro.r===String(i+1)}" class="pag${i}"><b>${x}</b><small>${c} su ${t}</small></button>`).join('')}</div>
+  <div class="filtri"><input id="q" type="search" placeholder="Cerca nome o numero" aria-label="Cerca nome o numero" value="${esc(filtro.q)}"><select id="s" aria-label="Mostra">${[['tutti','Tutte'],['presi','Trovate'],['shiny','Shiny'],['visti','Solo viste'],['mancano','Mancanti']].map(([v,t])=>`<option value="${v}" ${filtro.s===v?'selected':''}>${t}</option>`).join('')}</select></div><div id="lista">${listaDex()}</div>`;
 }
+
+const GLIFO=i=>i<3||i===8?[10,25,50,,,,,,100][i]:i===4?7:i===9?30:i===10?50:i===11?150:i===12?500:i===13||i===14?100:i===15?500:i===18?'x10':i>=21?REGIONI[i-21].slice(0,3):{3:simbolo(4),5:'♥',6:simbolo(12),7:simbolo(5),16:'★',17:simbolo(15),19:simbolo(7),20:'6'}[i]??simbolo(18);
 function medaglie(){
-  const p=db.foto.p,ok=i=>(p.medaglie>>>i)&1,n=MEDAGLIE.filter((_,i)=>ok(i)).length,pros=[3,7,30,100].find(x=>x>p.serie);
-  return `<div class="serie"><span class="num">${p.serie}</span><span>${p.serie===1?'giorno':'giorni'} di fila<br><span class="quieto">Record: ${p.serieMax}</span></span></div><p class="quieto">${pros?`Prossimo traguardo: ${pros} giorni`:'Hai superato tutti i traguardi della serie'}</p><h2>${n} medaglie su ${MEDAGLIE.length}</h2><ul class="med">${MEDAGLIE.map(([a,b],i)=>`<li class="${ok(i)?'fatta':''}"><span class="segno">${ok(i)?'✓':''}</span><span><b>${a}</b><br><small>${b}</small></span><small>${ok(i)?giorno(db.medData[i])||'Ottenuta':''}</small></li>`).join('')}</ul>`;
+  const p=db.foto.p,ok=i=>(p.medaglie>>>i)&1,n=MEDAGLIE.filter((_,i)=>ok(i)).length,T=[3,7,30,100];
+  return `<div class="fiamma"><div class="fuoco">${simbolo(2)}<b data-n="${p.serie}">${p.serie}</b></div><div><h2>${p.serie===1?'giorno':'giorni'} di fila</h2><p class="quieto">Record: ${p.serieMax}</p></div></div><div class="tappe">${T.map((t,i)=>`<div class="${p.serie>=t?'si':''}">${barra((p.serie-(T[i-1]||0))/(t-(T[i-1]||0))*100)}<small>${t} giorni</small></div>`).join('')}</div>
+  <h2>${n} medaglie su ${MEDAGLIE.length}</h2><ul class="spille">${MEDAGLIE.map(([a,b],i)=>`<li class="${ok(i)?'fatta':''}" style="--i:${Math.min(i,20)}"><span class="spilla m${i>=21?3:i<3||i===8?0:i<8||i===9?1:2}">${GLIFO(i)}</span><b>${a}</b><small>${ok(i)?giorno(db.medData[i])||'Ottenuta':b}</small></li>`).join('')}</ul>`;
 }
-function curva(a){
-  if(a.lv.length<2)return'';
-  const t0=a.lv[0][0],t1=a.lv.at(-1)[0],l=a.lv.map(x=>x[1]),mi=Math.min(...l),ma=Math.max(...l),P=a.lv.map(([t,v])=>[4+292*(t1>t0?(t-t0)/(t1-t0):1),60-50*(ma>mi?(v-mi)/(ma-mi):1)]);
-  return `<svg viewBox="0 0 300 70" preserveAspectRatio="none" role="img" aria-label="Livello da ${l[0]} a ${l.at(-1)}"><polyline points="${P.map(x=>x.map(y=>y.toFixed(1)).join()).join(' ')}" fill="none" stroke="var(--t)" stroke-width="3" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+
+function curva(punti,evo=[],et=''){
+  if(punti.length<2)return'';
+  const t0=punti[0][0],t1=punti.at(-1)[0],l=punti.map(x=>x[1]),mi=Math.min(...l),ma=Math.max(...l),X=t=>8+304*(t1>t0?(t-t0)/(t1-t0):1),Y=v=>74-56*(ma>mi?(v-mi)/(ma-mi):1),P=punti.map(([t,v])=>X(t).toFixed(1)+','+Y(v).toFixed(1)).join(' ');
+  return `<figure class="curva"><svg viewBox="0 0 320 84" role="img" aria-label="${et} da ${num(l[0])} a ${num(l.at(-1))}"><polygon points="8,82 ${P} 312,82"/><polyline pathLength="1" points="${P}"/>${evo.map(([t,v])=>`<circle cx="${X(t).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="5"/>`).join('')}</svg><figcaption><span>${giorno(t0)}: ${num(l[0])}</span><span>${giorno(t1)}: ${num(l.at(-1))}</span></figcaption></figure>`;
 }
 function diario(){
   const l=[...db.allevati].sort((a,b)=>b.titolare-a.titolare||b.inSquadra-a.inSquadra||b.visto-a.visto);
-  const ev=([t,k,sp,lv])=>`<li><time>${giorno(t)}</time><span>${k==='inizio'?`Entra nel diario: ${esc(NOMI[sp-1])}, livello ${lv}`:k==='evo'?`Si evolve in ${esc(NOMI[sp-1])} al livello ${lv}`:k==='shiny'?'Diventa shiny':`Raggiunge il livello ${lv}`}</span></li>`;
-  return `<p class="quieto" style="margin-bottom:14px">Ogni Pokémon che passa dalla squadra resta qui, dal primo collegamento in poi.</p>${l.map(a=>`<details class="all" style="--t:${tinta(a.sp)}"><summary><span><h3>${esc(a.nick||nome(a.sp,a.form))}${segni(a)}</h3><span class="quieto">${a.nick?esc(nome(a.sp,a.form))+', ':''}${a.titolare?'con te adesso':a.inSquadra?'in squadra':'fuori squadra, visto il '+giorno(a.visto)}</span></span><b class="num">Lv. ${a.lv.at(-1)[1]}</b></summary>${curva(a)}<ol>${a.ev.map(ev).join('')}</ol></details>`).join('')||'<p>Il primo Pokémon comparirà quando l\u2019uovo si schiude.</p>'}
+  const gg=Object.entries(db.giorni).sort((a,b)=>a[0]<b[0]?-1:1).map(([k,v])=>[new Date(k+'T12:00').getTime(),v[0]]);
+  const ev=([t,k,sp,lv])=>`<li class="${k}"><time>${giorno(t)}</time><span>${k==='inizio'?`Entra nell’album: ${esc(NOMI[sp-1])}, livello ${lv}`:k==='evo'?`Si evolve in <b>${esc(NOMI[sp-1])}</b> al livello ${lv}`:k==='shiny'?'<b>Diventa shiny</b>':`Raggiunge il livello ${lv}`}</span></li>`;
+  return `${gg.length>1?`<h2 class="primo">L’album cresce</h2><div class="foglio">${curva(gg,[],'Figurine')}</div>`:''}<h2 class="${gg.length>1?'':'primo'}">I tuoi Pokémon</h2>${l.map((a,i)=>`<details class="all" style="--t:${tinta(a.sp)};--i:${Math.min(i,12)}"><summary>${figurina(a.sp,{tag:'span',shiny:a.shiny,form:a.form})}<span class="chi"><b>${esc(a.nick||nome(a.sp,a.form))}${segni(a)}</b><small>${a.titolare?'Con te adesso':a.inSquadra?'In squadra':'Fuori squadra, visto il '+giorno(a.visto)}</small></span><span class="lvl">Lv. ${a.lv.at(-1)[1]}</span></summary>${curva(a.lv,a.ev.filter(e=>e[1]==='evo').map(e=>[e[0],e[3]]),'Livello')}<ol>${a.ev.map(ev).join('')}</ol></details>`).join('')||'<p>Il primo Pokémon comparirà quando l’uovo si schiude.</p>'}
   <h2>Collegamento</h2><p class="quieto">${rete?'Internet attivo: vedi i progressi anche lontano dal TamaPoke.':'Solo Bluetooth. Per vedere i progressi anche fuori casa, <a href="internet/">configura internet dal computer</a>.'}</p><div class="gruppo"><button class="secondario" data-a="collega">Leggi via Bluetooth</button>${rete?'<button class="secondario" data-a="scollega">Togli internet</button>':''}</div>
-  <h2>Copia di sicurezza</h2><p class="quieto">La storia dei tuoi Pokémon è solo su questo telefono. Esportali prima di cambiarlo o di cancellare i dati di Chrome.</p><div class="gruppo"><button class="secondario" data-a="esporta">Esporta</button><button class="secondario" data-a="importa">Importa</button></div><p class="quieto" style="margin-top:20px">Firmware ${esc(db.foto.p.fw)||'sconosciuto'}</p>`;
+  <h2>Copia di sicurezza</h2><p class="quieto">La storia e le foto sono solo su questo telefono. Esportale prima di cambiarlo o di cancellare i dati di Chrome.</p><div class="gruppo"><button class="secondario" data-a="esporta">Esporta</button><button class="secondario" data-a="importa">Importa</button></div><p class="quieto" style="margin-top:20px">Firmware ${esc(db.foto.p.fw)||'sconosciuto'}</p>`;
 }
-function disegna(){
+
+const calmo=matchMedia('(prefers-reduced-motion:reduce)');
+function disegna(entra=false){
   document.querySelectorAll('nav button').forEach(b=>b.dataset.v===vista?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
-  const p=db.foto?.p;document.documentElement.style.setProperty('--tinta',p&&!p.uovo?tinta(p.sp):TINTA[0]);
-  const aperti=[...document.querySelectorAll('.all')].map(d=>d.open);
-  $('#vista').innerHTML=(esempio?'<div class="gruppo" style="margin:0 0 14px"><button class="secondario" data-a="fine">Esci dai dati di esempio</button></div>':'')+(db.foto?{oggi,dex,medaglie,diario}[vista]():vuotoHtml());
-  document.querySelectorAll('.all').forEach((d,i)=>{if(aperti[i])d.open=true});
+  const p=db.foto?.p;document.documentElement.style.setProperty('--tinta',p&&!p.uovo?tinta(p.sp):TINTA[10]);
+  const aperti=[...document.querySelectorAll('.all')].map(d=>d.open),px=$('.pagine')?.scrollLeft;
+  if(!filtro.r&&db.foto)filtro.r=String((db.foto.p.regione||0)+1);
+  const v=$('#vista');v.classList.toggle('entra',entra);
+  v.innerHTML=(esempio?'<div class="gruppo prova"><button class="secondario" data-a="bustina">Apri una bustina</button><button class="secondario" data-a="fine">Esci dall’esempio</button></div>':'')+(db.foto?{oggi,dex,medaglie,diario}[vista]():vuotoHtml());
+  if(!entra)document.querySelectorAll('.all').forEach((d,i)=>{if(aperti[i])d.open=true});
+  const pg=$('.pagine');if(pg){if(px!=null&&!entra)pg.scrollLeft=px;else{const c=pg.querySelector('[aria-pressed=true]');if(c)pg.scrollLeft=c.offsetLeft-60}}
+  if(entra&&!calmo.matches)document.querySelectorAll('#vista [data-n]').forEach(contaSu);
+}
+function contaSu(e){const n=+e.dataset.n,t0=performance.now();if(n<2)return;const f=t=>{const k=Math.min(1,(t-t0)/700);e.textContent=num(Math.round(n*(1-(1-k)**3)));if(k<1&&e.isConnected)requestAnimationFrame(f)};f(t0)}
+
+// ---------- scheda della figurina
+let aperta=0;
+function scheda(sp){
+  aperta=sp;const f=db.foto,p=bit(f.reg,sp),s=bit(f.shiny,sp),c=catena(sp),d=$('#scheda'),mio=db.allevati.filter(a=>a.sp===sp).sort((a,b)=>b.visto-a.visto)[0];
+  d.innerHTML=`<button class="chiudi" data-a="chiudi" aria-label="Chiudi">×</button>${p?`<div class="scena"><div class="carta${s?' shiny':''}" style="--t:${tinta(sp)}">${arte(sp)}<div class="piede"><h2>${esc(NOMI[sp-1])}</h2><p>N. ${sp}${s?' ★ Shiny':''}</p><div class="tipi">${etichette(sp)}</div></div></div></div>`:`<div class="grande-vuota"><b>${sp}</b><h2>${esc(NOMI[sp-1])}</h2><p>${bit(f.visti,sp)?'L’hai visto, ma non è ancora tuo':'Figurina mancante'}</p><div class="tipi">${etichette(sp)}</div></div>`}
+  <div class="info">${p?riga('Nell’album',db.dexData[sp]?'dal '+giorno(db.dexData[sp]):'da prima dell’app'):''}${mio?riga('L’hai cresciuto fino al','livello '+mio.lv.at(-1)[1]):''}</div>
+  ${c.length>1?`<h3>Evoluzioni</h3><div class="linea">${c.map(x=>bit(f.reg,x)?figurina(x,{shiny:bit(f.shiny,x)}):casella(x)).join('')}</div>`:''}
+  ${p?`<div class="gruppo centro"><button class="primario" data-a="foto">${foto.has(sp)?'Cambia foto':'Aggiungi una foto'}</button>${foto.has(sp)?'<button class="secondario" data-a="togli">Togli foto</button>':''}</div>`:''}`;
+  if(!d.open)d.showModal();d.scrollTop=0;
+}
+
+// ---------- bustina con le novita'
+let novita={sp:[],med:[],evo:[]};
+function aggiungi(f,ora){
+  const prima=!db.foto,dx={...db.dexData},md={...db.medData},n=db.allevati.map(a=>a.ev.length);
+  registra(db,f,ora);if(prima)return;
+  for(const k in db.dexData)if(!(k in dx))novita.sp.push(+k);
+  for(const k in db.medData)if(!(k in md))novita.med.push(+k);
+  db.allevati.forEach((a,i)=>a.ev.slice(n[i]??a.ev.length).forEach(e=>{if(e[1]==='evo')novita.evo.push([a.nick,e[2]])}));
+}
+function apriNovita(){
+  const {sp,med,evo}=novita,d=$('#novita');if(!sp.length&&!med.length&&!evo.length||d.open||$('#scheda').open||document.hidden)return;
+  novita={sp:[],med:[],evo:[]};
+  const righe=evo.map(([n,s])=>`<p>${esc(n||'Il tuo Pokémon')} ora è <b>${esc(NOMI[s-1])}</b></p>`).join('')+med.map(i=>`<p>Nuova medaglia: <b>${MEDAGLIE[i][0]}</b></p>`).join('');
+  d.className=sp.length?'chiusa':'aperta';
+  d.innerHTML=(sp.length?`<button class="bustina" data-a="strappa"><span class="lembo"></span><span class="corpo"><b>${sp.length===1?'1 figurina nuova':sp.length+' figurine nuove'}</b><small>Tocca per aprire</small></span></button>`:'')+`<div class="dentro"><h2>${sp.length?(sp.length===1?'Nuova figurina!':'Nuove figurine!'):'Novità!'}</h2><div class="griglia">${sp.slice(0,9).map((x,i)=>figurina(x,{shiny:bit(db.foto.shiny,x),i,tag:'span'})).join('')}</div>${sp.length>9?`<p>e altre ${sp.length-9}</p>`:''}${righe}<button class="primario" data-a="incolla">${sp.length?'Incolla nell’album':'Evviva!'}</button></div>`;
+  d.dataset.prima=sp[0]||'';d.showModal();if(!sp.length)coriandoli(d);
+}
+function coriandoli(d){
+  if(calmo.matches)return;
+  const c=document.createElement('div');c.className='coriandoli';c.innerHTML=Array.from({length:36},(_,i)=>`<i style="--c:${TINTA[1+i%18]};--x:${(i*37%100)-50}vw;--y:${-20-(i*53%60)}vh;--g:${i*97%720}deg;--w:${(i*29%30)/100}s"></i>`).join('');d.append(c);setTimeout(()=>c.remove(),2600);
 }
 
 // ---------- dati di esempio, mai salvati
@@ -155,7 +212,7 @@ function mostraEsempio(){
   let t=mk(4,9,A,{nick:'Brace',titolare:true});registra(db,{p:{...base,...t,medaglie:0,serie:3,vittorie:6,catture:4},squadra:[t],reg:[...reg],shiny:[...sh],visti:vis},ora-6*G);
   on(reg,5,133);t=mk(5,17,A,{nick:'Brace',titolare:true});registra(db,{p:{...base,...t,medaglie:1,serie:6,vittorie:21,catture:9},squadra:[t,mk(133,14,B,{femmina:true})],reg:[...reg],shiny:[...sh],visti:vis},ora-3*G);
   on(reg,7,129,54);on(sh,129);t=mk(5,24,A,{nick:'Brace',titolare:true});registra(db,{p:{...base,...t,medaglie:1|16|1<<16,serie:9,vittorie:38,catture:15},squadra:[t,mk(133,19,B,{femmina:true}),mk(129,12,B,{shiny:true})],reg:[...reg],shiny:[...sh],visti:vis},ora);
-  aggiornaStato();disegna();
+  novita={sp:[],med:[],evo:[]};aggiornaStato();disegna(true);
 }
 
 $('#collega').onclick=async()=>{
@@ -163,20 +220,33 @@ $('#collega').onclick=async()=>{
   avvisa('');const b=$('#collega'),q=db.quando;b.disabled=true;await scarica();b.disabled=false;
   if(!erroreRete&&db.quando===q)avvisa('Sei già aggiornato. Il TamaPoke invia i dati ogni 15 minuti sotto carica e ogni 30 a batteria.');
 };
-$('nav').onclick=e=>{const b=e.target.closest('button');if(b){vista=b.dataset.v;quanti=120;disegna();scrollTo(0,0)}};
-$('#vista').addEventListener('input',e=>{if(['q','r','s'].includes(e.target.id)){filtro[e.target.id]=e.target.value;quanti=120;$('#lista').innerHTML=listaDex()}});
-$('#vista').addEventListener('click',e=>{
+$('nav').onclick=e=>{const b=e.target.closest('button');if(!b)return;vista=b.dataset.v;quanti=60;disegna(true);scrollTo(0,0)};
+$('#vista').addEventListener('input',e=>{if(['q','s'].includes(e.target.id)){filtro[e.target.id]=e.target.value;quanti=60;$('#lista').innerHTML=listaDex()}});
+$('#file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{await salvaFoto(aperta,f);scheda(aperta);disegna()}catch{$('#scheda').close();avvisa('Non riesco a usare questa immagine. Prova con una foto JPG o PNG.')}};
+$('#scheda').addEventListener('close',()=>setTimeout(apriNovita,300));
+$('#scheda').addEventListener('click',e=>{if(e.target===e.currentTarget)e.currentTarget.close()});
+document.addEventListener('click',async e=>{
+  const g=e.target.closest('[data-fig]');if(g){scheda(+g.dataset.fig);return}
+  const pg=e.target.closest('[data-r]');
+  if(pg){filtro.r=pg.dataset.r;filtro.q='';$('#q').value='';quanti=60;document.querySelectorAll('.pagine button').forEach(b=>b.setAttribute('aria-pressed',b===pg));$('#vista').classList.add('entra');$('#lista').innerHTML=listaDex();return}
   const a=e.target.closest('[data-a]')?.dataset.a;
   if(a==='collega')collega();
   if(a==='scarica')scarica();
+  if(a==='chiudi')$('#scheda').close();
+  if(a==='foto')$('#file').click();
+  if(a==='togli'){await togliFoto(aperta).catch(()=>{});scheda(aperta);disegna()}
+  if(a==='strappa'){const d=$('#novita');d.className='aperta';coriandoli(d);d.querySelector('.primario').focus({preventScroll:true})}
+  if(a==='incolla'){const d=$('#novita'),sp=+d.dataset.prima;d.close();if(sp){filtro={q:'',s:'tutti',r:String(FINE_REGIONE.findIndex(x=>sp<=x)+1)};vista='dex';quanti=160;disegna(true);const x=document.querySelector(`#lista [data-fig="${sp}"]`);x?.scrollIntoView({block:'center'});x?.classList.add('appena')}}
+  if(a==='bustina'){novita={sp:[7,129,54],med:[16],evo:[]};apriNovita()}
   if(a==='scollega'&&confirm('Togliere il collegamento internet da questo telefono? Il diario resta.')){rete=null;erroreRete='';localStorage.removeItem(CHIAVE+'-rete');aggiornaStato();disegna()}
   if(a==='esempio')mostraEsempio();
-  if(a==='fine'){esempio=false;db=carica();aggiornaStato();disegna()}
-  if(a==='altri'){quanti+=240;$('#lista').innerHTML=listaDex()}
-  if(a==='esporta'){const u=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'})),l=document.createElement('a');l.href=u;l.download='diario-tamapoke.json';l.click();setTimeout(()=>URL.revokeObjectURL(u),5000)}
+  if(a==='fine'){esempio=false;db=carica();aggiornaStato();disegna(true)}
+  if(a==='altri'){quanti+=120;$('#vista').classList.remove('entra');$('#lista').innerHTML=listaDex()}
+  if(a==='esporta'){const ff={};for(const[k,v]of foto)ff[k]=await new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result);r.readAsDataURL(v.blob)});const u=URL.createObjectURL(new Blob([JSON.stringify({...db,immagini:ff})],{type:'application/json'})),l=document.createElement('a');l.href=u;l.download='diario-tamapoke.json';l.click();setTimeout(()=>URL.revokeObjectURL(u),5000)}
   if(a==='importa'){const i=document.createElement('input');i.type='file';i.accept='.json,application/json';i.onchange=async()=>{
     try{const d=JSON.parse(await i.files[0].text());if(d.v!==1||!d.foto?.p||!Array.isArray(d.allevati))throw 0;
       if(!esempio&&db.foto&&!confirm('Sostituire il diario di questo telefono con quello importato?'))return;
+      const ff=d.immagini||{};delete d.immagini;for(const k in ff)if(+k>=1&&+k<=1025&&/^data:image\/jpeg;base64,/.test(ff[k])){const b=await(await fetch(ff[k])).blob();await conFoto('readwrite',o=>o.put(b,+k)).catch(()=>{});mostraFoto(+k,b)}
       esempio=false;db=d;salva();avvisa('');aggiornaStato();disegna()}catch{avvisa('Questo file non è una copia del diario.')}};i.click()}
 });
 document.addEventListener('visibilitychange',()=>{if(document.hidden)return;if(chrs)leggi().catch(()=>{});else if(!esempio)scarica()});
@@ -184,4 +254,6 @@ setInterval(()=>{if(!document.hidden&&!chrs&&!esempio)scarica()},300000);
 addEventListener('hashchange',()=>{daLink();aggiornaStato();disegna();scarica()});
 navigator.storage?.persist?.();
 if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js');
-daLink();aggiornaStato();disegna();scarica();
+// la carta segue il dito
+document.addEventListener('pointermove',e=>{const c=e.target.closest?.('.scena')?.querySelector('.carta');if(!c||calmo.matches)return;const r=c.parentElement.getBoundingClientRect(),x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;c.classList.add('mossa');c.style.setProperty('--rx',(-y*22).toFixed(1)+'deg');c.style.setProperty('--ry',(x*28).toFixed(1)+'deg');c.style.setProperty('--lx',(50+x*90).toFixed(0)+'%');clearTimeout(c._t);c._t=setTimeout(()=>{c.classList.remove('mossa');['--rx','--ry','--lx'].forEach(k=>c.style.removeProperty(k))},700)},{passive:true});
+daLink();aggiornaStato();disegna(true);caricaFoto().then(()=>{if(foto.size)disegna()});scarica();
