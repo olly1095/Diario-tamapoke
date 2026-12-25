@@ -1,5 +1,5 @@
 diff --git a/TamaPoke.ino b/TamaPoke.ino
-index eed0755..1684f3f 100644
+index eed0755..955f959 100644
 --- a/TamaPoke.ino
 +++ b/TamaPoke.ino
 @@ -26,6 +26,11 @@
@@ -19,7 +19,7 @@ index eed0755..1684f3f 100644
  // Version del firmware. Subir este numero en cada release (y manifest.json para
  // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
 -#define FW_VERSION "1.67"
-+#define FW_VERSION "1.67.8"
++#define FW_VERSION "1.67.9"
  
  // RGB de 8 bits al 565 del panel. Arriba del todo porque una macro es
  // texto: usada antes de esta linea, el compilador no la conoce.
@@ -126,10 +126,10 @@ index 2ba0adf..99fb0fd 100644
  #define ATU_GRANDE (64UL * 1024UL * 1024UL)    // mais que isso: o zip pelo PC
 diff --git a/progressi_ble.cpp b/progressi_ble.cpp
 new file mode 100644
-index 0000000..21bc6fc
+index 0000000..7b0a1ad
 --- /dev/null
 +++ b/progressi_ble.cpp
-@@ -0,0 +1,312 @@
+@@ -0,0 +1,313 @@
 +#include "progressi_ble.h"
 +
 +#include <Arduino.h>
@@ -179,7 +179,7 @@ index 0000000..21bc6fc
 +static volatile bool sCollegato = false;
 +static volatile bool sAnnuncia = false;
 +static volatile uint16_t sConn = BLE_HS_CONN_HANDLE_NONE;
-+static uint8_t sEsito = 0, sMemoria = 0;   // ultima accensione e KB liberi prima
++static uint8_t sEsito = 0;   // ultima accensione
 +static uint32_t sAnnuncioDa = 0;
 +static bool sAcceso = false;
 +static uint32_t sFoto = 0, sLiberoDa = 0, sSchermoVisto = 0, sRiprova = 0;
@@ -324,7 +324,6 @@ index 0000000..21bc6fc
 +
 +static bool accendi() {
 +  size_t libera = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-+  sMemoria = (uint8_t)(libera / 1024 > 255 ? 255 : libera / 1024);
 +  if (libera < 65000) {
 +    sEsito = 2;   // meglio niente app che un gioco che si blocca
 +    Serial.printf("[progressi] memoria scarsa (%u): Bluetooth spento\n", (unsigned)libera);
@@ -385,7 +384,9 @@ index 0000000..21bc6fc
 +
 +void progressiBleDiagnosi(uint8_t *stato) {
 +  stato[79] = sEsito;
-+  stato[91] = sMemoria;
++  int c = batPercent();
++  stato[91] = c < 0 || c > 100 ? 255 : (uint8_t)c;
++  stato[1] |= (batCharging() ? 64 : 0) | (usbPresent() ? 128 : 0);
 +}
 +
 +bool progressiCollegato() { return sAcceso && sCollegato; }
@@ -444,10 +445,10 @@ index 0000000..21bc6fc
 +}
 diff --git a/progressi_ble.h b/progressi_ble.h
 new file mode 100644
-index 0000000..174a640
+index 0000000..2481bec
 --- /dev/null
 +++ b/progressi_ble.h
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,16 @@
 +#pragma once
 +// Invio dei progressi al telefono, via Bluetooth LE. L'app non puo' cambiare la
 +// partita: gli unici comandi sono "scatta un'istantanea" e "mandami la foto N".
@@ -456,8 +457,10 @@ index 0000000..174a640
 +// Wi-Fi e' libero: ora, aggiornamenti e scambi hanno sempre la precedenza.
 +#include <stdint.h>
 +
-+// Com'e' andata l'ultima accensione, per la diagnosi nell'app: byte 79 e 91 dello
++// Com'e' andata l'ultima accensione, per la diagnosi nell'app: byte 79 dello
 +// stato. 0 mai provato, 1 acceso, 2 poca memoria, 3 avvio, 4 servizio, 5 annuncio.
++// Aggiunge anche la batteria: byte 91 = carica in % (255 senza batteria), nel
++// byte 1 il bit 6 = in carica e il bit 7 = cavo collegato.
 +void progressiBleDiagnosi(uint8_t *stato);
 +bool progressiCollegato();   // un telefono sta usando il Bluetooth
 +void progressiTick(uint32_t ora, bool schermoAcceso, const char *fw);  // nel loop()

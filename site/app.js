@@ -30,9 +30,9 @@ async function scarica(){
     apriNovita();
   }catch(e){erroreRete=/firmware|incompleti/.test(e?.message)?e.message:'Server non raggiungibile'}
   finally{leggendo=false;aggiornaStato()}
-  scaricaRicordi();
+  scaricaRicordi();scaricaBatteria();
 }
-function salva(){if(esempio)return;try{localStorage.setItem(CHIAVE,JSON.stringify(db))}catch{avvisa('Il telefono non ha salvato i dati: esporta una copia dal Diario.')}}
+function salva(){if(esempio||!db.foto)return;try{localStorage.setItem(CHIAVE,JSON.stringify(db))}catch{avvisa('Il telefono non ha salvato i dati: esporta una copia dal Diario.')}}
 let spegni;
 function avvisa(t){
   const e=$('#avviso');clearTimeout(spegni);e.hidden=!t;
@@ -50,7 +50,7 @@ function aggiornaStato(){
 }
 
 // ---------- Bluetooth
-const VERSIONE='10';
+const VERSIONE='12';
 let passi=[];
 const passo=t=>{passi.push(new Date().toLocaleTimeString('it-IT')+' '+t);passi=passi.slice(-12);const d=$('#passi');if(d)d.textContent=passi.join('\n')};
 const entro=(p,ms,t)=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(Error('tempo scaduto: '+t)),ms))]);
@@ -120,7 +120,7 @@ async function prendiRicordi(){
       await aggiungiRicordo(x.id+'-'+x.q,{blob,sp:x.sp,lv:x.lv,t:Date.now()-(dt>0?dt:0)*1000});fatte++;
     }
   }catch{}
-  finally{prendendo=false;stadio='';aggiornaStato();if(fatte&&!$('#scheda').open&&document.activeElement?.id!=='q')disegna()}
+  finally{prendendo=false;stadio='';aggiornaStato();if(fatte){festeggia();salva();if(!$('#scheda').open&&document.activeElement?.id!=='q')disegna();apriNovita()}}
   return fatte;
 }
 const pausa=ms=>new Promise(r=>setTimeout(r,ms));
@@ -161,7 +161,13 @@ async function scaricaRicordi(){
       await aggiungiRicordo(v.k,{blob,sp:+v.sp||0,lv:+v.lv||0,t:+v.t||Date.now()});fatte++;
     }
   }catch{}
-  finally{prendendo=false;if(fatte&&!$('#scheda').open&&document.activeElement?.id!=='q')disegna()}
+  finally{prendendo=false;if(fatte){festeggia();salva();if(!$('#scheda').open&&document.activeElement?.id!=='q')disegna();apriNovita()}}
+}
+async function scaricaBatteria(){
+  if(!rete||esempio)return;const n=rete;
+  try{const x=await fetch(n.u.replace(/foto$/,'batteria'),{headers:{Authorization:'Bearer '+n.r},cache:'no-store'});if(!x.ok)return;
+    const l=(await x.json()).filter(v=>Array.isArray(v)&&v[0]>0&&v[1]>=0&&v[1]<=100);
+    if(rete!==n||!l.length)return;unisciBatteria(l);salva();if(vista==='oggi'&&!document.querySelector('dialog[open]'))disegna()}catch{}
 }
 async function leggi(){
   if(leggendo||!chrs)return;leggendo=true;
@@ -199,7 +205,7 @@ function bisogni(p){
   return `<div class="bisogni">${[['Cibo',p.cibo],['Gioia',p.gioia],['Energia',p.energia],['Igiene',p.igiene]].map(([n,v],i)=>`<div class="${v<35?'basso':''}" style="--i:${i}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="26"/><circle class="arco" cx="32" cy="32" r="26" style="--l:${L};--v:${L*(1-v/100)}"/></svg><b data-n="${v}">${v}</b><span>${n}</span></div>`).join('')}</div>`;
 }
 function oggi(){
-  const {p,squadra}=db.foto;let h='';
+  const {p,squadra}=db.foto;let h=p.batt!=null&&p.batt<=20&&!p.cavo?`<p class="scarica">Il TamaPoke ha solo il ${p.batt}% di batteria: mettilo in carica.</p>`:'';
   if(p.uovo)h+=`<div class="scena"><div class="uovo"><i></i></div></div><h2 class="centro">Un uovo da scoprire</h2><p class="centro quieto">La prossima figurina è ancora qui dentro.</p>`;
   else h+=carta(p,p.dorme||p.evolve?`<p class="stato-pet">${p.evolve?'Pronto a evolversi! Tocca il pulsante sul TamaPoke':'Sta dormendo'}</p>`:'');
   h+=bisogni(p);
@@ -208,8 +214,10 @@ function oggi(){
     h+=`<h2>Crescita</h2><div class="foglio"><div class="riga su"><span>${p.lv>=100?'Livello massimo':'Verso il livello '+(p.lv+1)}</span><span>${Math.floor(pc)}%</span></div>${barra(pc,'alta')}${riga('Evoluzione',p.evolve?'Pronta':ev?esc(NOMI[ev-1])+(el>0&&el<=100?' dal livello '+el:''):'Forma finale')}${riga('Età',eta(p.eta))}${riga('PS',p.ps+' / '+p.psMax)}${riga('Legame',p.legame)}${riga('Peso',p.peso)}${riga('Sviste',p.sviste)}${p.tiene?riga('Tiene',esc(STRUMENTI[p.tiene]||'?')):''}</div>
     <h2>Statistiche</h2><div class="foglio stat"><p class="quieto">Allenamento e geni</p>${['PS','Attacco','Difesa','Att. Speciale','Dif. Speciale','Velocità'].map((n,i)=>`<div><span>${n}</span>${barra(p.allen[i])}<b>${p.allen[i]}</b><small>${p.geni[i]}%</small></div>`).join('')}</div>`;
   }
+  h+=batteria();
   const altri=squadra.filter(m=>!m.titolare);
   if(altri.length)h+=`<h2>In squadra</h2><div class="griglia">${altri.map((m,i)=>figurina(m.sp,{shiny:m.shiny,form:m.form,i,sotto:(m.nick?esc(m.nick)+', ':'')+'Lv. '+m.lv})).join('')}</div>`;
+  h+=prossimi();
   return h+`<h2>Avventura</h2><div class="foglio">${riga('Vittorie',num(p.vittorie))}${riga('Catture',num(p.catture))}${riga('Regione attuale',REGIONI[p.regione]||'?')}${p.palestre.map((n,i)=>n?riga('Sfide vinte a '+REGIONI[i],n):'').join('')}</div>`;
 }
 
@@ -265,7 +273,7 @@ function vediRicordo(k){
   if(!d.open)d.showModal();d.scrollTop=0;
 }
 function diagnosi(){
-  const p=db.foto.p,vecchio=!('ble'in p)||!/^1\.67\.([7-9]|\d\d)/.test(p.fw),kb=p.bleKb?` (${p.bleKb} KB liberi)`:'';
+  const p=db.foto.p,vecchio=!('ble'in p)||!/^1\.67\.([7-9]|\d\d)/.test(p.fw),kb='';
   return riga('App',VERSIONE)+riga('Browser',esc(/SamsungBrowser\/\d+/.exec(navigator.userAgent)?.[0]||/(Edg|OPR|Firefox|Chrome)\w*\/\d+/.exec(navigator.userAgent)?.[0]||'?')+(navigator.brave?' (Brave)':''))+riga('Android',esc(/Android (\d+)/.exec(navigator.userAgent)?.[1]||'?'))+riga('Bluetooth nel browser',navigator.bluetooth?'Disponibile':'Non disponibile')+'<div class="riga"><span>Bluetooth del telefono</span><span id="radio">…</span></div>'
     +riga('Firmware',esc(p.fw)||'?')+riga('Bluetooth del TamaPoke',vecchio?'Serve la 1.67.7 per saperlo':['Non ancora provato','Acceso','Spento: poca memoria','Errore di avvio','Errore del servizio','Errore di annuncio'][p.ble]+kb)
     +`<p class="quieto">Ultimi tentativi</p><pre id="passi">${esc(passi.join('\n'))||'Nessuno: premi Leggi via Bluetooth.'}</pre>`;
@@ -290,8 +298,9 @@ function disegna(entra=false){
   const diag=!entra&&$('.diagnosi')?.open;
   const aperti=[...document.querySelectorAll('.all')].map(d=>d.open),px=$('.pagine')?.scrollLeft;
   if(!filtro.r&&db.foto)filtro.r=String((db.foto.p.regione||0)+1);
+  document.body.dataset.cornice=db.app?.cornice||0;
   const v=$('#vista');v.classList.toggle('entra',entra);
-  v.innerHTML=(esempio?'<div class="gruppo prova"><button class="secondario" data-a="bustina">Apri una bustina</button><button class="secondario" data-a="fine">Esci dall’esempio</button></div>':'')+(db.foto?{oggi,dex,zaino,medaglie,diario}[vista]():vuotoHtml());
+  v.innerHTML=(esempio?'<div class="gruppo prova"><button class="secondario" data-a="bustina">Apri una bustina</button><button class="secondario" data-a="fine">Esci dall’esempio</button></div>':'')+(db.foto?{oggi,dex,zaino,premi,diario}[vista]():vuotoHtml());
   if(vista==='diario'&&db.foto){guardaRadio();if(diag)$('.diagnosi').open=true}
   if(!entra)document.querySelectorAll('.all').forEach((d,i)=>{if(aperti[i])d.open=true});
   const pg=$('.pagine');if(pg){if(px!=null&&!entra)pg.scrollLeft=px;else{const c=pg.querySelector('[aria-pressed=true]');if(c)pg.scrollLeft=c.offsetLeft-60}}
@@ -311,22 +320,41 @@ function scheda(sp){
 }
 
 // ---------- bustina con le novita'
-let novita={sp:[],med:[],evo:[]};
+let novita={sp:[],med:[],evo:[],tro:[],obi:[],timbro:false};
 function aggiungi(f,ora){
+  iniziaGiorno(db.foto||f);
   const prima=!db.foto,dx={...db.dexData},md={...db.medData},n=db.allevati.map(a=>a.ev.length);
-  registra(db,f,ora);if(prima)return;
+  registra(db,f,ora);if(f.p.batt!=null)unisciBatteria([[ora,f.p.batt,f.p.cavo?1:0]]);if(prima){festeggia();return}
   for(const k in db.dexData)if(!(k in dx))novita.sp.push(+k);
   for(const k in db.medData)if(!(k in md))novita.med.push(+k);
   db.allevati.forEach((a,i)=>a.ev.slice(n[i]??a.ev.length).forEach(e=>{if(e[1]==='evo')novita.evo.push([a.nick,e[2]])}));
+  festeggia();
+}
+// Timbro del giorno, obiettivi e trofei
+function festeggia(){
+  if(!db.foto)return;iniziaGiorno();
+  if(timbra())novita.timbro=!esempio;
+  const n=valuta();novita.tro=(novita.tro||[]).concat(n.tro);novita.obi=(novita.obi||[]).concat(n.obi);
 }
 function apriNovita(){
-  const {sp,med,evo}=novita,d=$('#novita');if(!sp.length&&!med.length&&!evo.length||d.open||$('#scheda').open||document.hidden)return;
-  novita={sp:[],med:[],evo:[]};
-  const righe=evo.map(([n,s])=>`<p>${esc(n||'Il tuo Pokémon')} ora è <b>${esc(NOMI[s-1])}</b></p>`).join('')+med.map(i=>`<p>Nuova medaglia: <b>${MEDAGLIE[i][0]}</b></p>`).join('');
+  const {sp,med,evo,tro,obi,timbro}=novita,d=$('#novita');if(d.open||$('#scheda').open||document.hidden)return;
+  if(timbro){novita.timbro=false;apriTimbro(d);return}
+  if(!sp.length&&!med.length&&!evo.length&&!tro.length&&!obi.length)return;
+  novita={sp:[],med:[],evo:[],tro:[],obi:[],timbro:false};
+  const nomeT=([id,g])=>`<div>${coppa(g+1)}<b>${TROFEI.find(t=>t[0]===id)[1]}</b><small>${LIVELLI[g]}</small></div>`,alti=tro.filter(([id,g])=>!tro.some(([x,y])=>x===id&&y>g));
+  const righe=evo.map(([n,s])=>`<p>${esc(n||'Il tuo Pokémon')} ora è <b>${esc(NOMI[s-1])}</b></p>`).join('')+med.map(i=>`<p>Nuova medaglia: <b>${MEDAGLIE[i][0]}</b></p>`).join('')+obi.map(t=>`<p>Obiettivo raggiunto: <b>${t}</b></p>`).join('')
+    +(alti.length?`<div class="vinti">${alti.slice(0,6).map(nomeT).join('')}</div>${tro.length>6?`<p>${tro.length} trofei in tutto</p>`:''}`:'');
   d.className=sp.length?'chiusa':'aperta';
-  d.innerHTML=(sp.length?`<button class="bustina" data-a="strappa"><span class="lembo"></span><span class="corpo"><b>${sp.length===1?'1 figurina nuova':sp.length+' figurine nuove'}</b><small>Tocca per aprire</small></span></button>`:'')+`<div class="dentro"><h2>${sp.length?(sp.length===1?'Nuova figurina!':'Nuove figurine!'):'Novità!'}</h2><div class="griglia">${sp.slice(0,9).map((x,i)=>figurina(x,{shiny:bit(db.foto.shiny,x),i,tag:'span'})).join('')}</div>${sp.length>9?`<p>e altre ${sp.length-9}</p>`:''}${righe}<button class="primario" data-a="incolla">${sp.length?'Incolla nell’album':'Evviva!'}</button></div>`;
+  d.innerHTML=(sp.length?`<button class="bustina" data-a="strappa"><span class="lembo"></span><span class="corpo"><b>${sp.length===1?'1 figurina nuova':sp.length+' figurine nuove'}</b><small>Tocca per aprire</small></span></button>`:'')+`<div class="dentro"><h2>${sp.length?(sp.length===1?'Nuova figurina!':'Nuove figurine!'):alti.length?(alti.length===1?'Nuovo trofeo!':'Nuovi trofei!'):'Novità!'}</h2><div class="griglia">${sp.slice(0,9).map((x,i)=>figurina(x,{shiny:bit(db.foto.shiny,x),i,tag:'span'})).join('')}</div>${sp.length>9?`<p>e altre ${sp.length-9}</p>`:''}${righe}<button class="primario" data-a="incolla">${sp.length?'Incolla nell’album':'Evviva!'}</button></div>`;
   d.dataset.prima=sp[0]||'';d.showModal();if(!sp.length)coriandoli(d);
 }
+function apriTimbro(d){
+  const a=app(),n=a.accessi.length,t=Date.now();
+  d.className='aperta';d.dataset.prima='';
+  d.innerHTML=`<div class="dentro"><h2>Timbro del giorno</h2><div class="settimana">${Array.from({length:7},(_,i)=>{const x=t-(6-i)*86400000,s=a.accessi.includes(oggiK(x));return `<span class="${s?'si':''}${i===6?' oggi':''}"><small>${new Date(x).toLocaleDateString('it-IT',{weekday:'short'})}</small>${s?dis(TIMBRO):'<i></i>'}</span>`}).join('')}</div><p>${n===1?'È il tuo primo timbro':'Hai raccolto '+n+' timbri'}. Una stella in più per te.</p><button class="primario" data-a="incolla">Avanti</button></div>`;
+  d.showModal();
+}
+
 function coriandoli(d){
   if(calmo.matches)return;
   const c=document.createElement('div');c.className='coriandoli';c.innerHTML=Array.from({length:36},(_,i)=>`<i style="--c:${TINTA[1+i%18]};--x:${(i*37%100)-50}vw;--y:${-20-(i*53%60)}vh;--g:${i*97%720}deg;--w:${(i*29%30)/100}s"></i>`).join('');d.append(c);setTimeout(()=>c.remove(),2600);
@@ -343,7 +371,7 @@ function mostraEsempio(){
   let t=mk(4,9,A,{nick:'Brace',titolare:true});registra(db,{p:{...base,...t,medaglie:0,serie:3,vittorie:6,catture:4},squadra:[t],reg:[...reg],shiny:[...sh],visti:vis},ora-6*G);
   on(reg,5,133);t=mk(5,17,A,{nick:'Brace',titolare:true});registra(db,{p:{...base,...t,medaglie:1,serie:6,vittorie:21,catture:9},squadra:[t,mk(133,14,B,{femmina:true})],reg:[...reg],shiny:[...sh],visti:vis},ora-3*G);
   on(reg,7,129,54);on(sh,129);t=mk(5,24,A,{nick:'Brace',titolare:true});registra(db,{p:{...base,...t,medaglie:1|16|1<<16,serie:9,vittorie:38,catture:15},borsa:STRUMENTI.map((_,i)=>({2:4,3:7,9:1,28:12,29:3,58:6,59:1,227:2}[i]||(TASCA[i]===3&&i%9===0?1:0))),squadra:[{...t,tiene:12},mk(133,19,B,{femmina:true,tiene:1}),mk(129,12,B,{shiny:true})],reg:[...reg],shiny:[...sh],visti:vis},ora);
-  novita={sp:[],med:[],evo:[]};aggiornaStato();disegna(true);
+  novita={sp:[],med:[],evo:[],tro:[],obi:[],timbro:false};for(const i of[0,1,2,4,5,8,9])app().accessi.unshift(oggiK(ora-i*G));app().accessi=[...new Set(app().accessi)];{const b=fotoBase(db.foto);app().giorno={k:oggiK(),b:{...b,v:b.v-2,lv:b.lv-1},fatti:[]}}Object.assign(db.foto.p,{batt:63,cavo:false});db.batt=Array.from({length:60},(_,i)=>{const h=59-i;return[ora-h*1800000,Math.round(h>40?88-(59-h)*1.4:h>30?62+(40-h)*3.8:100-(30-h)*1.23),h<=40&&h>30?1:0]});valuta();aggiornaStato();disegna(true);
 }
 
 $('#collega').onclick=async()=>{
@@ -355,10 +383,13 @@ $('nav').onclick=e=>{const b=e.target.closest('button');if(!b)return;vista=b.dat
 $('#vista').addEventListener('input',e=>{if(['q','s'].includes(e.target.id)){filtro[e.target.id]=e.target.value;quanti=60;$('#lista').innerHTML=listaDex()}});
 $('#file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{await salvaFoto(aperta,f);scheda(aperta);disegna()}catch{$('#scheda').close();avvisa('Non riesco a usare questa immagine. Prova con una foto JPG o PNG.')}};
 $('#scheda').addEventListener('close',()=>setTimeout(apriNovita,300));
+$('#novita').addEventListener('close',()=>setTimeout(apriNovita,350));
 $('#scheda').addEventListener('click',e=>{if(e.target===e.currentTarget)e.currentTarget.close()});
 document.addEventListener('click',async e=>{
   const ri=e.target.closest('[data-ric]');if(ri){vediRicordo(ri.dataset.ric);return}
   const g=e.target.closest('[data-fig]');if(g){scheda(+g.dataset.fig);return}
+  const pp=e.target.closest('[data-p]');if(pp){foglioPremi=pp.dataset.p;disegna(true);return}
+  const co=e.target.closest('[data-c]');if(co){app().cornice=+co.dataset.c;salva();disegna();return}
   const ta=e.target.closest('[data-t]');if(ta){tasca=+ta.dataset.t;disegna();$('.borsa')?.classList.add('nuova');return}
   const pg=e.target.closest('[data-r]');
   if(pg){filtro.r=pg.dataset.r;filtro.q='';$('#q').value='';quanti=60;document.querySelectorAll('.pagine button').forEach(b=>b.setAttribute('aria-pressed',b===pg));$('#vista').classList.add('entra');$('#lista').innerHTML=listaDex();return}
@@ -367,6 +398,7 @@ document.addEventListener('click',async e=>{
   if(a==='collega'){if(chrs)avvisa('Sei già collegato via Bluetooth: aggiorno i dati.');collega()}
   if(a==='scarica')scarica();
   if(a==='chiudi')$('#scheda').close();
+  if(a==='premi'){vista='premi';foglioPremi='obiettivi';disegna(true);scrollTo(0,0)}
   if(a==='link'&&rete){const l=location.origin+location.pathname+'#'+new URLSearchParams({u:rete.u,r:rete.r});try{await navigator.clipboard.writeText(l);avvisa('Link copiato: incollalo nella barra degli indirizzi dell’altro browser. Non condividerlo, chi lo ha vede i tuoi progressi.')}catch{prompt('Copia questo link:',l)}}
   if(a==='scatta')scatta();
   if(a==='scattaqui')scatta(aperta);
@@ -378,7 +410,7 @@ document.addEventListener('click',async e=>{
   if(a==='togli'){await togliFoto(aperta).catch(()=>{});scheda(aperta);disegna()}
   if(a==='strappa'){const d=$('#novita');d.className='aperta';coriandoli(d);d.querySelector('.primario').focus({preventScroll:true})}
   if(a==='incolla'){const d=$('#novita'),sp=+d.dataset.prima;d.close();if(sp){filtro={q:'',s:'tutti',r:String(FINE_REGIONE.findIndex(x=>sp<=x)+1)};vista='dex';quanti=160;disegna(true);const x=document.querySelector(`#lista [data-fig="${sp}"]`);x?.scrollIntoView({block:'center'});x?.classList.add('appena')}}
-  if(a==='bustina'){novita={sp:[7,129,54],med:[16],evo:[]};apriNovita()}
+  if(a==='bustina'){novita={sp:[7,129,54],med:[16],evo:[],tro:[['shiny',0]],obi:[],timbro:false};apriNovita()}
   if(a==='scollega'&&confirm('Togliere il collegamento internet da questo telefono? Il diario resta.')){rete=null;erroreRete='';localStorage.removeItem(CHIAVE+'-rete');aggiornaStato();disegna()}
   if(a==='esempio')mostraEsempio();
   if(a==='fine'){esempio=false;db=carica();aggiornaStato();disegna(true)}
@@ -389,13 +421,13 @@ document.addEventListener('click',async e=>{
       if(!esempio&&db.foto&&!confirm('Sostituire il diario di questo telefono con quello importato?'))return;
       const ff=d.immagini||{};delete d.immagini;for(const k in ff)if(+k>=1&&+k<=1025&&/^data:image\/jpeg;base64,/.test(ff[k])){const b=await(await fetch(ff[k])).blob();await conFoto('readwrite',o=>o.put(b,+k)).catch(()=>{});mostraFoto(+k,b)}
       const rr=Array.isArray(d.ricordi)?d.ricordi:[];delete d.ricordi;for(const x of rr)if(/^\d+-\d+$/.test(x.k)&&/^data:image\/jpeg;base64,/.test(x.img)&&!ricordi.get(x.k)?.url)await aggiungiRicordo(x.k,{blob:await(await fetch(x.img)).blob(),sp:Math.min(1025,Math.max(0,+x.sp||0)),lv:+x.lv||0,t:+x.t||0}).catch(()=>{});
-      esempio=false;db=d;salva();avvisa('');aggiornaStato();disegna()}catch{avvisa('Questo file non è una copia del diario.')}};i.click()}
+      esempio=false;db=d;festeggia();novita.timbro=false;novita.tro=[];salva();avvisa('');aggiornaStato();disegna()}catch{avvisa('Questo file non è una copia del diario.')}};i.click()}
 });
-document.addEventListener('visibilitychange',()=>{if(document.hidden)return;if(chrs)leggi().catch(()=>{});else if(!esempio)scarica()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)return;if(db.foto&&!esempio&&!app().accessi.includes(oggiK())){festeggia();salva();disegna();apriNovita()}if(chrs)leggi().catch(()=>{});else if(!esempio)scarica()});
 setInterval(()=>{if(!document.hidden&&!chrs&&!esempio)scarica()},300000);
 addEventListener('hashchange',()=>{daLink();aggiornaStato();disegna();scarica()});
 navigator.storage?.persist?.();
 if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js');
 // la carta segue il dito
 document.addEventListener('pointermove',e=>{const c=e.target.closest?.('.scena')?.querySelector('.carta');if(!c||calmo.matches)return;const r=c.parentElement.getBoundingClientRect(),x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;c.classList.add('mossa');c.style.setProperty('--rx',(-y*22).toFixed(1)+'deg');c.style.setProperty('--ry',(x*28).toFixed(1)+'deg');c.style.setProperty('--lx',(50+x*90).toFixed(0)+'%');clearTimeout(c._t);c._t=setTimeout(()=>{c.classList.remove('mossa');['--rx','--ry','--lx'].forEach(k=>c.style.removeProperty(k))},700)},{passive:true});
-daLink();aggiornaStato();disegna(true);Promise.all([caricaFoto(),caricaRicordi()]).then(()=>{if(foto.size||ricordi.size)disegna();scarica()});
+daLink();aggiornaStato();disegna(true);Promise.all([caricaFoto(),caricaRicordi()]).then(()=>{festeggia();salva();disegna();setTimeout(apriNovita,900);scarica()});
