@@ -17,6 +17,7 @@ const TROFEI=[
   ['sfide','Giramondo','sfide vinte nelle regioni',[3,8,26,70],()=>db.foto.p.palestre.reduce((a,b)=>a+b,0)],
   ['serie','Sempre presente','giorni di cura di fila',[3,7,30,100],()=>db.foto.p.serieMax],
   ['zaino','Zaino pieno','strumenti diversi',[10,30,60,120],()=>db.foto.borsa?db.foto.borsa.filter(Boolean).length:0],
+  ['viaggi','Esploratore','avventure concluse',[1,10,30,100],()=>(db.viaggi||[]).length],
   ['foto','Fotografo','istantanee',[1,10,30,100],()=>esempio?3:vivi().length],
   ['accessi','Fedelissimo','timbri raccolti',[3,7,30,100],()=>app().accessi.length],
 ];

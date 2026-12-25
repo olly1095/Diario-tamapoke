@@ -1,7 +1,7 @@
 const $=s=>document.querySelector(s),CHIAVE='diario-tamapoke';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const SVC='7a3e0001-5b1c-4d62-9f0e-7461706f6b65',CHR=[2,3,4].map(n=>'7a3e000'+n+'-5b1c-4d62-9f0e-7461706f6b65'),CHF=[5,6,7].map(n=>'7a3e000'+n+'-5b1c-4d62-9f0e-7461706f6b65');
-let rete=leggiRete(),erroreRete='',db=carica(),vista='oggi',esempio=false,disp=null,chrs=null,timer=null,leggendo=false,canali=null,chOgg=null,tasca=0,prendendo=false,stadio='',filtro={q:'',r:'',s:'tutti'},quanti=60;
+let rete=leggiRete(),erroreRete='',db=carica(),vista='oggi',esempio=false,disp=null,chrs=null,timer=null,leggendo=false,canali=null,chOgg=null,chVia=null,tasca=0,prendendo=false,stadio='',filtro={q:'',r:'',s:'tutti'},quanti=60;
 
 function carica(){try{const d=JSON.parse(localStorage.getItem(CHIAVE));if(d&&d.v===1&&Array.isArray(d.allevati))return d}catch{}return vuoto()}
 // ---------- internet: indirizzo del server e chiave di sola lettura
@@ -21,7 +21,7 @@ async function scarica(){
     if(x.status===404){erroreRete='Aspetto il primo invio del TamaPoke';return}
     if(!x.ok)throw 0;
     const b=await x.arrayBuffer(),q=Number(x.headers.get('X-Quando'))||0;
-    const f=leggiFoto(new DataView(b,0,Math.min(92,b.byteLength)),new DataView(b,Math.min(92,b.byteLength),Math.min(170,Math.max(0,b.byteLength-92))),new DataView(b,Math.min(262,b.byteLength),Math.min(387,Math.max(0,b.byteLength-262))),b.byteLength===887?new DataView(b,649):null);
+    const f=leggiFoto(new DataView(b,0,Math.min(92,b.byteLength)),new DataView(b,Math.min(92,b.byteLength),Math.min(170,Math.max(0,b.byteLength-92))),new DataView(b,Math.min(262,b.byteLength),Math.min(387,Math.max(0,b.byteLength-262))),b.byteLength>=887?new DataView(b,649,238):null,b.byteLength===943?new DataView(b,887,56):null);
     erroreRete='';
     if(rete!==n)return;
     if(esempio){esempio=false;db=carica()}
@@ -50,7 +50,7 @@ function aggiornaStato(){
 }
 
 // ---------- Bluetooth
-const VERSIONE='12';
+const VERSIONE='13';
 let passi=[];
 const passo=t=>{passi.push(new Date().toLocaleTimeString('it-IT')+' '+t);passi=passi.slice(-12);const d=$('#passi');if(d)d.textContent=passi.join('\n')};
 const entro=(p,ms,t)=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(Error('tempo scaduto: '+t)),ms))]);
@@ -73,7 +73,7 @@ async function collega(){
       const srv=await entro(disp.gatt.connect(),25000,'collegamento');passo('Collegato');
       const s=await entro(srv.getPrimaryService(SVC),15000,'servizio');passo('Servizio trovato');
       const c=[];for(const u of CHR)c.push(await s.getCharacteristic(u));
-      chrs=c;canali=null;chOgg=await s.getCharacteristic(SVC.replace('0001-','0008-')).catch(()=>null);
+      chrs=c;canali=null;chOgg=await s.getCharacteristic(SVC.replace('0001-','0008-')).catch(()=>null);chVia=await s.getCharacteristic(SVC.replace('0001-','0009-')).catch(()=>null);
       try{const f=[];for(const u of CHF)f.push(await s.getCharacteristic(u));await f[2].startNotifications();canali=f}catch{}   // firmware senza istantanee
       clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)leggi().then(prendiRicordi).catch(()=>{})},30000);
     }
@@ -173,7 +173,7 @@ async function leggi(){
   if(leggendo||!chrs)return;leggendo=true;
   try{
     const c=chrs,v=[];for(const x of c)v.push(await x.readValue());
-    if(chOgg)v.push(await chOgg.readValue().catch(()=>null));
+    if(chOgg)v.push(await chOgg.readValue().catch(()=>null));if(chVia)v.push(await chVia.readValue().catch(()=>null));
     const f=leggiFoto(...v);
     if(esempio){esempio=false;db=carica()}
     aggiungi(f,Date.now());salva();aggiornaStato();
@@ -206,6 +206,7 @@ function bisogni(p){
 }
 function oggi(){
   const {p,squadra}=db.foto;let h=p.batt!=null&&p.batt<=20&&!p.cavo?`<p class="scarica">Il TamaPoke ha solo il ${p.batt}% di batteria: mettilo in carica.</p>`:'';
+  h+=strisciaViaggio();
   if(p.uovo)h+=`<div class="scena"><div class="uovo"><i></i></div></div><h2 class="centro">Un uovo da scoprire</h2><p class="centro quieto">La prossima figurina è ancora qui dentro.</p>`;
   else h+=carta(p,p.dorme||p.evolve?`<p class="stato-pet">${p.evolve?'Pronto a evolversi! Tocca il pulsante sul TamaPoke':'Sta dormendo'}</p>`:'');
   h+=bisogni(p);
@@ -218,7 +219,7 @@ function oggi(){
   const altri=squadra.filter(m=>!m.titolare);
   if(altri.length)h+=`<h2>In squadra</h2><div class="griglia">${altri.map((m,i)=>figurina(m.sp,{shiny:m.shiny,form:m.form,i,sotto:(m.nick?esc(m.nick)+', ':'')+'Lv. '+m.lv})).join('')}</div>`;
   h+=prossimi();
-  return h+`<h2>Avventura</h2><div class="foglio">${riga('Vittorie',num(p.vittorie))}${riga('Catture',num(p.catture))}${riga('Regione attuale',REGIONI[p.regione]||'?')}${p.palestre.map((n,i)=>n?riga('Sfide vinte a '+REGIONI[i],n):'').join('')}</div>`;
+  return h+`<h2>Avventura</h2>${viaggio()?'':'<button class="secondario" data-a="viaggio" style="margin-bottom:12px">Avventura dal vivo</button>'}<div class="foglio">${riga('Vittorie',num(p.vittorie))}${riga('Catture',num(p.catture))}${riga('Regione attuale',REGIONI[p.regione]||'?')}${p.palestre.map((n,i)=>n?riga('Sfide vinte a '+REGIONI[i],n):'').join('')}</div>`;
 }
 
 // ---------- zaino
@@ -293,14 +294,14 @@ function diario(){
 
 const calmo=matchMedia('(prefers-reduced-motion:reduce)');
 function disegna(entra=false){
-  document.querySelectorAll('nav button').forEach(b=>b.dataset.v===vista?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
+  document.querySelectorAll('nav button').forEach(b=>b.dataset.v===(vista==='viaggio'?'oggi':vista)?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
   const p=db.foto?.p;document.documentElement.style.setProperty('--tinta',p&&!p.uovo?tinta(p.sp):TINTA[10]);
   const diag=!entra&&$('.diagnosi')?.open;
   const aperti=[...document.querySelectorAll('.all')].map(d=>d.open),px=$('.pagine')?.scrollLeft;
   if(!filtro.r&&db.foto)filtro.r=String((db.foto.p.regione||0)+1);
   document.body.dataset.cornice=db.app?.cornice||0;
   const v=$('#vista');v.classList.toggle('entra',entra);
-  v.innerHTML=(esempio?'<div class="gruppo prova"><button class="secondario" data-a="bustina">Apri una bustina</button><button class="secondario" data-a="fine">Esci dall’esempio</button></div>':'')+(db.foto?{oggi,dex,zaino,premi,diario}[vista]():vuotoHtml());
+  v.innerHTML=(esempio?'<div class="gruppo prova"><button class="secondario" data-a="bustina">Apri una bustina</button><button class="secondario" data-a="fine">Esci dall’esempio</button></div>':'')+(db.foto?{oggi,dex,zaino,premi,diario,viaggio:pViaggio}[vista]():vuotoHtml());
   if(vista==='diario'&&db.foto){guardaRadio();if(diag)$('.diagnosi').open=true}
   if(!entra)document.querySelectorAll('.all').forEach((d,i)=>{if(aperti[i])d.open=true});
   const pg=$('.pagine');if(pg){if(px!=null&&!entra)pg.scrollLeft=px;else{const c=pg.querySelector('[aria-pressed=true]');if(c)pg.scrollLeft=c.offsetLeft-60}}
@@ -324,6 +325,7 @@ let novita={sp:[],med:[],evo:[],tro:[],obi:[],timbro:false};
 function aggiungi(f,ora){
   iniziaGiorno(db.foto||f);
   const prima=!db.foto,dx={...db.dexData},md={...db.medData},n=db.allevati.map(a=>a.ev.length);
+  chiudiViaggio(db.foto,db.quando,f,ora);
   registra(db,f,ora);if(f.p.batt!=null)unisciBatteria([[ora,f.p.batt,f.p.cavo?1:0]]);if(prima){festeggia();return}
   for(const k in db.dexData)if(!(k in dx))novita.sp.push(+k);
   for(const k in db.medData)if(!(k in md))novita.med.push(+k);
@@ -371,7 +373,7 @@ function mostraEsempio(){
   let t=mk(4,9,A,{nick:'Brace',titolare:true});registra(db,{p:{...base,...t,medaglie:0,serie:3,vittorie:6,catture:4},squadra:[t],reg:[...reg],shiny:[...sh],visti:vis},ora-6*G);
   on(reg,5,133);t=mk(5,17,A,{nick:'Brace',titolare:true});registra(db,{p:{...base,...t,medaglie:1,serie:6,vittorie:21,catture:9},squadra:[t,mk(133,14,B,{femmina:true})],reg:[...reg],shiny:[...sh],visti:vis},ora-3*G);
   on(reg,7,129,54);on(sh,129);t=mk(5,24,A,{nick:'Brace',titolare:true});registra(db,{p:{...base,...t,medaglie:1|16|1<<16,serie:9,vittorie:38,catture:15},borsa:STRUMENTI.map((_,i)=>({2:4,3:7,9:1,28:12,29:3,58:6,59:1,227:2}[i]||(TASCA[i]===3&&i%9===0?1:0))),squadra:[{...t,tiene:12},mk(133,19,B,{femmina:true,tiene:1}),mk(129,12,B,{shiny:true})],reg:[...reg],shiny:[...sh],visti:vis},ora);
-  novita={sp:[],med:[],evo:[],tro:[],obi:[],timbro:false};for(const i of[0,1,2,4,5,8,9])app().accessi.unshift(oggiK(ora-i*G));app().accessi=[...new Set(app().accessi)];{const b=fotoBase(db.foto);app().giorno={k:oggiK(),b:{...b,v:b.v-2,lv:b.lv-1},fatti:[]}}Object.assign(db.foto.p,{batt:63,cavo:false});db.batt=Array.from({length:60},(_,i)=>{const h=59-i;return[ora-h*1800000,Math.round(h>40?88-(59-h)*1.4:h>30?62+(40-h)*3.8:100-(30-h)*1.23),h<=40&&h>30?1:0]});valuta();aggiornaStato();disegna(true);
+  novita={sp:[],med:[],evo:[],tro:[],obi:[],timbro:false};for(const i of[0,1,2,4,5,8,9])app().accessi.unshift(oggiK(ora-i*G));app().accessi=[...new Set(app().accessi)];{const b=fotoBase(db.foto);app().giorno={k:oggiK(),b:{...b,v:b.v-2,lv:b.lv-1},fatti:[]}}Object.assign(db.foto.p,{batt:63,cavo:false});db.foto.ora=Math.floor(ora/1000);db.foto.viaggi={desde:db.foto.ora-10060,cose:[0,58,0,2,0,29,12,0,0,30,0,2],chi:[{sp:5},{sp:133},{sp:129,shiny:true},{sp:25},{sp:54}],sped:{desde:db.foto.ora-17000,item:TASCA.lastIndexOf(0),chi:[{sp:16},{sp:7},{sp:19,shiny:true}]}};db.viaggi=[{da:ora-2*G,min:200,cose:[28,2],chi:[5]}];db.batt=Array.from({length:60},(_,i)=>{const h=59-i;return[ora-h*1800000,Math.round(h>40?88-(59-h)*1.4:h>30?62+(40-h)*3.8:100-(30-h)*1.23),h<=40&&h>30?1:0]});valuta();aggiornaStato();disegna(true);
 }
 
 $('#collega').onclick=async()=>{
@@ -398,6 +400,8 @@ document.addEventListener('click',async e=>{
   if(a==='collega'){if(chrs)avvisa('Sei già collegato via Bluetooth: aggiorno i dati.');collega()}
   if(a==='scarica')scarica();
   if(a==='chiudi')$('#scheda').close();
+  if(a==='viaggio'){vista='viaggio';disegna(true);scrollTo(0,0)}
+  if(a==='torna'){vista='oggi';disegna(true);scrollTo(0,0)}
   if(a==='premi'){vista='premi';foglioPremi='obiettivi';disegna(true);scrollTo(0,0)}
   if(a==='link'&&rete){const l=location.origin+location.pathname+'#'+new URLSearchParams({u:rete.u,r:rete.r});try{await navigator.clipboard.writeText(l);avvisa('Link copiato: incollalo nella barra degli indirizzi dell’altro browser. Non condividerlo, chi lo ha vede i tuoi progressi.')}catch{prompt('Copia questo link:',l)}}
   if(a==='scatta')scatta();

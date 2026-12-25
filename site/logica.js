@@ -15,7 +15,7 @@ function testo(dv,o,n){
 }
 function bandiere(f){return{uovo:!!(f&1),shiny:!!(f&2),femmina:!!(f&4),sesso:!!(f&8),dorme:!!(f&16),evolve:!!(f&32)}}
 
-function leggiFoto(ds,dq,dd,dz){
+function leggiFoto(ds,dq,dd,dz,dv){
   if(ds.byteLength!==92||dq.byteLength!==170||dd.byteLength!==387)throw Error('Dati incompleti: riprova.');
   if(ds.getUint8(0)!==1||dq.getUint8(0)!==1)throw Error('Il firmware è più nuovo dell\u2019app: aggiorna l\u2019app.');
   const u8=o=>ds.getUint8(o),u16=o=>ds.getUint16(o,true),u32=o=>ds.getUint32(o,true),six=(d,o)=>Array.from({length:6},(_,i)=>d.getUint8(o+i));
@@ -34,7 +34,14 @@ function leggiFoto(ds,dq,dd,dz){
     for(const m of squadra)m.tiene=dz.getUint8(2+m.posto);
     p.tiene=dz.getUint8(2+dq.getUint8(1));
   }
-  return{p,squadra,borsa,ora:ds.getUint32(80,true),reg:arr(0),shiny:arr(129),visti:arr(258)};
+  let viaggi=null;
+  if(dv&&dv.byteLength===56&&dv.getUint8(0)===1){
+    const c=o=>{const x=dv.getUint16(o,true);return{sp:x&0x7fff,shiny:!!(x&0x8000)}},ok=x=>x.sp>=1&&x.sp<=1025,e=dv.getUint32(42,true);
+    viaggi={desde:dv.getUint32(2,true),cose:Array.from({length:12},(_,i)=>dv.getUint8(6+i)).map(x=>x<STRUMENTI.length?x:0),chi:Array.from({length:Math.min(12,dv.getUint8(1))},(_,i)=>c(18+i*2)).filter(ok),
+      sped:e?{desde:e,item:dv.getUint8(46),chi:[0,1,2].map(i=>({sp:dv.getInt16(48+i*2,true),shiny:!!(dv.getUint8(47)>>i&1)})).filter(ok)}:null};
+    if(!viaggi.chi.length)viaggi.desde=0;
+  }
+  return{p,squadra,borsa,viaggi,ora:ds.getUint32(80,true),reg:arr(0),shiny:arr(129),visti:arr(258)};
 }
 const conta=a=>{let n=0;for(let i=1;i<=1025;i++)if(bit(a,i))n++;return n};
 const vuoto=()=>({v:1,foto:null,quando:0,dexData:{},shinyData:{},medData:{},allevati:[],giorni:{}});

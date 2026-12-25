@@ -230,6 +230,59 @@ input,select{min-height:48px;border:2px solid var(--linea);border-radius:14px;ba
 .vinti b{font-size:15px;line-height:1.15}
 .aperta .vinti .coppa{animation:timbra .6s .3s var(--molla) backwards}
 .entra .tro>div,.entra .obi>div{animation:scorre .4s calc(var(--i,0)*45ms) ease-out backwards}
+/* avventura dal vivo */
+.viva{position:relative;aspect-ratio:16/10;border-radius:22px;overflow:hidden;background:var(--cielo);isolation:isolate}
+.viva.mini{aspect-ratio:16/7;border-radius:16px 16px 0 0}
+.str{position:absolute;left:0;top:0;height:86%;width:calc(100% + 400px);background-size:400px 100%;animation:scorri linear infinite}
+.s1{animation-duration:46s}.s2{animation-duration:20s}
+@keyframes scorri{to{transform:translateX(-400px)}}
+.suolo{position:absolute;inset:auto 0 0;height:24%;background:repeating-linear-gradient(100deg,#0000 0 46px,#0000001c 46px 58px),var(--terra);background-size:400px 100%,auto;animation:suolo 6s linear infinite}
+@keyframes suolo{to{background-position:-400px 0,0 0}}
+.astro{position:absolute;right:13%;top:12%;width:15%;aspect-ratio:1;border-radius:50%;background:#ffe27a;box-shadow:0 0 0 12px #ffe27a40}
+.notte{--cielo:linear-gradient(#141238,#3a3a78)!important}
+.notte::before{content:"";position:absolute;inset:0 0 45%;background:radial-gradient(circle,#fff 1px,#0000 1.700px) 0 0/47px 39px,radial-gradient(circle,#ffeaa8 1px,#0000 1.600px) 21px 13px/71px 57px}
+.notte .astro{background:#0000;box-shadow:inset -9px -4px 0 1px #f4efd2;rotate:-20deg}
+.notte .str,.notte .suolo{filter:brightness(.52) saturate(.8)}
+.passante{position:absolute;bottom:11%;width:25%;aspect-ratio:1;border-radius:50%;border:4px solid #fff;overflow:visible;box-shadow:0 5px 0 #0003;animation:passo .62s ease-in-out infinite alternate}
+.mini .passante{width:17%;border-width:3px}
+.passante .arte{width:100%;height:100%;border-radius:50%}
+.passante .arte i{display:none}
+.passante em{position:absolute;right:-4px;top:-6px;font-style:normal;color:#ffd34d;font-size:20px;text-shadow:0 1px 3px #000}
+.p0{left:52%}.p1{left:28%;scale:.78;transform-origin:50% 100%;animation-delay:-.2s}.p2{left:9%;scale:.66;transform-origin:50% 100%;animation-delay:-.42s}
+@keyframes passo{from{transform:rotate(-7deg)}to{transform:translateY(-13%) rotate(7deg)}}
+.sosta :is(.str,.suolo),.ferma :is(.str,.suolo){animation-play-state:paused}
+.sosta .passante,.ferma .passante{animation:respira 2.200s ease-in-out infinite alternate}
+@keyframes respira{to{transform:scaleY(.93)}}
+.fumetto{position:absolute;left:72%;bottom:47%;min-width:46px;padding:5px 12px;text-align:center;background:#fff;color:#1f1a4d;border-radius:18px 18px 18px 3px;font:400 23px Lilita,sans-serif;opacity:0;scale:.3;transform-origin:0 100%;transition:.35s var(--molla)}
+[data-ev=si] .fumetto{opacity:1;scale:1}
+.mini .fumetto{font-size:17px;min-width:34px;padding:3px 9px;left:66%}
+.targa{position:absolute;left:14px;top:12px;background:#1f1a4dcc;color:#fff;border-radius:10px;padding:3px 11px;font-size:14px;font-weight:700}
+.neve i{position:absolute;top:-4%;width:7px;height:7px;border-radius:50%;background:#fff;animation:fiocco 6s linear infinite}
+@keyframes fiocco{to{transform:translate(-60px,330px)}}
+.invito{display:block;width:100%;border:0;padding:0;border-radius:16px;background:var(--carta);text-align:left;margin-bottom:16px;box-shadow:var(--ombra)}
+.sotto{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px 16px 12px}
+.sotto b{display:block;font:400 20px/1.15 Lilita,sans-serif}
+.sotto small{color:var(--quieto);font-size:14px}
+.crono{font:400 22px/1.15 Lilita,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tempo{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.tempo>span{background:var(--carta);border-radius:16px;padding:11px 14px}
+.tempo small{display:block;color:var(--quieto);font-size:14px}
+.torna{margin-bottom:14px}
+.mappa{position:relative;height:44px;margin:0 16px 0 6px}
+.filo,.fatto{position:absolute;left:0;top:19px;height:6px;border-radius:3px}
+.filo{right:0;background:var(--pista)}
+.fatto{width:calc(var(--k)*100%);background:var(--tinta)}
+.mappa span{position:absolute;top:22px;translate:-50% -50%;width:12px;height:12px;border-radius:50%;background:var(--carta);border:3px solid var(--linea)}
+.mappa .vista{background:var(--tinta);border-color:var(--tinta)}
+.mappa .cosa{width:28px;height:28px;border:3px solid var(--carta);border-radius:10px;background:var(--k)}
+.mappa .cosa .sim{width:17px;height:17px}
+.segnalino{position:absolute;top:-12px;translate:-50% 0;width:17px;height:17px;border-radius:50% 50% 50% 3px;rotate:-45deg;background:var(--testo);animation:batte 1.200s ease-in-out infinite}
+.segnalino::after{content:"";position:absolute;inset:5px;border-radius:50%;background:var(--carta)}
+.scala{display:flex;justify-content:space-between;font-size:13px;color:var(--quieto)}
+.passato{padding-bottom:9px;border-top:1px solid var(--linea)}
+.passato:first-child{border:0}
+.passato .riga{border:0;padding-bottom:2px}
+.passato small{color:var(--quieto);font-size:14px}
 /* batteria */
 .scarica{background:var(--male);color:var(--fondo);font-weight:700;border-radius:14px;padding:11px 16px;margin-bottom:14px}
 .batt{padding:14px 16px 10px}
