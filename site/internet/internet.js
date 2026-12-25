@@ -5,9 +5,6 @@ const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join(
 
 async function conSeriale(lavoro){
   const p=await navigator.serial.requestPort();
-  const i=p.getInfo?.()||{};
-  // 303a:1001 e' la modalita' installazione: il gioco non sta girando
-  if(i.usbVendorId===0x303a&&i.usbProductId===0x1001)throw Error('Il TamaPoke è ancora in modalità installazione. Stacca il cavo, riaccendilo senza premere BOOT e, quando vedi il gioco, ricollegalo.');
   await p.open({baudRate:115200});
   await p.setSignals?.({dataTerminalReady:true}).catch(()=>{});
   const r=p.readable.getReader(),w=p.writable.getWriter(),dec=new TextDecoder();
@@ -40,7 +37,7 @@ $('#vai').onclick=async()=>{
       const chiedi=async(cmd,re,volte)=>{for(let i=0;i<volte;i++){await manda(cmd);const m=await aspetta(re,2500);if(m)return m}return null};
       if(!await chiedi('DIARIO',RISPOSTA,6)){
         await manda('WIFI');vivo=!!await aspetta(/\S/,3000);
-        throw Error(vivo?'Il TamaPoke risponde, ma non ha il firmware del Diario con internet. Reinstallalo dalla pagina del firmware e riprova.':'Il TamaPoke non risponde. Controlla che il gioco sia acceso sullo schermo, stacca e riattacca il cavo, poi scegli di nuovo la porta.');
+        throw Error(vivo?'Il TamaPoke risponde, ma non ha il firmware del Diario con internet. Reinstallalo dalla pagina del firmware e riprova.':'Il TamaPoke non risponde. Se lo schermo è nero, stacca il cavo e riaccendilo senza premere BOOT. Quando vedi il gioco, ricollegalo e scegli di nuovo la porta.');
       }
       // OFF toglie la vecchia configurazione e risponde con una riga corta e completa
       const w=await chiedi('DIARIO OFF',CORTA,4);
