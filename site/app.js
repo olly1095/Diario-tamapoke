@@ -33,7 +33,7 @@ async function scarica(){
   scaricaRicordi();
 }
 function salva(){if(esempio)return;try{localStorage.setItem(CHIAVE,JSON.stringify(db))}catch{avvisa('Il telefono non ha salvato i dati: esporta una copia dal Diario.')}}
-function avvisa(t){$('#avviso').hidden=!t;$('#avviso').innerHTML=t?'<div>'+esc(t)+'</div>':''}
+function avvisa(t){$('#avviso').hidden=!t;$('#avviso').innerHTML=t?'<div><p>'+esc(t)+'</p><button data-a="zitto" aria-label="Chiudi avviso">×</button></div>':''}
 const giorno=t=>t?new Date(t).toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'2-digit'}):'';
 const num=n=>n.toLocaleString('it-IT');
 function aggiornaStato(){
@@ -44,8 +44,8 @@ function aggiornaStato(){
 
 // ---------- Bluetooth
 async function collega(){
-  avvisa('');
-  if(!navigator.bluetooth){avvisa('Questo browser non usa il Bluetooth. Apri l\u2019app con Chrome su Android.');return}
+  if(!chrs)avvisa('');
+  if(!navigator.bluetooth){avvisa(/iPhone|iPad/.test(navigator.userAgent)?'Su iPhone e iPad i browser non possono usare il Bluetooth: qui funziona solo internet.':'Questo browser non può usare il Bluetooth. Apri l\u2019app con Google Chrome: Firefox, Brave e i browser dentro altre app non vanno bene.');return}
   const b=$('#collega');b.disabled=true;
   try{
     if(!chrs){
@@ -62,7 +62,13 @@ async function collega(){
     }
     await leggi();prendiRicordi();
   }catch(e){
-    if(e.name==='NotFoundError'){disp=null}
+    if(e.name==='NotFoundError'||e.name==='SecurityError'||e.name==='NotAllowedError'||e.name==='NotSupportedError'){
+      disp=null;const m=e.message||'';
+      avvisa(/cancel/i.test(m)?'Nessun dispositivo scelto. Se TamaPoke non era nell\u2019elenco, accendi il suo schermo, aspetta una decina di secondi e riprova.'
+        :/adapter|not available|turned off/i.test(m)?'Il Bluetooth del telefono è spento. Accendilo e riprova.'
+        :/permission|denied|scan|location/i.test(m)?'Android non permette a Chrome di cercare dispositivi. Vai in Impostazioni > App > Chrome > Autorizzazioni, consenti Dispositivi vicini e Posizione, poi riprova.'
+        :'Chrome ha bloccato il Bluetooth. Dettagli: '+(m||e.name));
+    }
     else{if(disp?.gatt.connected)disp.gatt.disconnect();disp=null;chrs=null;
       avvisa(/firmware|incompleti/.test(e.message)?e.message:'Collegamento non riuscito. Accendi lo schermo del TamaPoke, aspetta una decina di secondi, avvicina il telefono e riprova.')}
   }finally{b.disabled=false;aggiornaStato()}
@@ -293,7 +299,8 @@ document.addEventListener('click',async e=>{
   const pg=e.target.closest('[data-r]');
   if(pg){filtro.r=pg.dataset.r;filtro.q='';$('#q').value='';quanti=60;document.querySelectorAll('.pagine button').forEach(b=>b.setAttribute('aria-pressed',b===pg));$('#vista').classList.add('entra');$('#lista').innerHTML=listaDex();return}
   const a=e.target.closest('[data-a]')?.dataset.a;
-  if(a==='collega')collega();
+  if(a==='zitto')avvisa('');
+  if(a==='collega'){if(chrs)avvisa('Sei già collegato via Bluetooth: aggiorno i dati.');collega()}
   if(a==='scarica')scarica();
   if(a==='chiudi')$('#scheda').close();
   if(a==='scatta')scatta();
