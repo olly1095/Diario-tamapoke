@@ -1,5 +1,5 @@
 diff --git a/TamaPoke.ino b/TamaPoke.ino
-index eed0755..8beb291 100644
+index eed0755..a485b74 100644
 --- a/TamaPoke.ino
 +++ b/TamaPoke.ino
 @@ -26,6 +26,11 @@
@@ -14,19 +14,20 @@ index eed0755..8beb291 100644
  #include "rede.h"        // leva 85: Wi-Fi da casa so para acertar o relogio
  #include "atualiza.h"    // leva 86: atualizar pelo Wi-Fi (firmware + cartao)
  #include "duelo.h"
-@@ -858,6 +863,11 @@ void loop() {
+@@ -858,6 +863,12 @@ void loop() {
    pet.quizTick(millis());
    battleTick();  // avanza las fases del combate, si hay uno abierto
    trocaLoop();   // a troca entre placas (so faz algo com a tela aberta)
 +#ifdef ESP_PLATFORM
 +  progressiTick(now, !screenOff, FW_VERSION);  // progressi per l'app, via Bluetooth
 +  progressiNetTick(now, !bt.open && !trocaOpen, FW_VERSION);  // e via internet
-+  progressiFotoTick(now, gfx->getFramebuffer(), !screenOff);  // le istantanee
++  progressiFotoTick(now, gfx->getFramebuffer(), !screenOff, bt.open,
++                     galleryOpen ? galleryDetail : 0);  // le istantanee
 +#endif
    redeLoop(now); // o Wi-Fi: acerta o relogio uma vez por dia (rede_ui.ino)
  
    // O retrato do bicho que esta na tela, trazido AQUI e nao no
-@@ -1194,6 +1204,9 @@ void handleSerial() {
+@@ -1194,6 +1205,9 @@ void handleSerial() {
    if (line.length() == 0) return;
    if (sdSerialCommand(line)) return;
    if (usbMscSerialCommand(line)) return;
@@ -468,10 +469,10 @@ index 0000000..6b2cfae
 +void progressiDex(const Pet &p, uint8_t out[PROG_DEX_LEN]);
 diff --git a/progressi_foto.cpp b/progressi_foto.cpp
 new file mode 100644
-index 0000000..3f92cff
+index 0000000..3fc70c4
 --- /dev/null
 +++ b/progressi_foto.cpp
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,181 @@
 +#include "progressi_foto.h"
 +#include "progressi_net.h"
 +
@@ -498,7 +499,7 @@ index 0000000..3f92cff
 +static bool base = false, cambiata = true;
 +static volatile bool chiesta = false;
 +static int16_t nuova = 0;
-+static uint32_t nuovaDa = 0, ultima = 0;
++static uint32_t nuovaDa = 0, schedaDa = 0, ultima = 0;
 +
 +static bool sd() { return sdReady && !usbMscPrestada(); }
 +
@@ -511,6 +512,17 @@ index 0000000..3f92cff
 +}
 +
 +static void percorso(char *p, size_t n, uint16_t id) { snprintf(p, n, "/diario/%05u.jpg", id); }
++
++// Il livello di CHI e' nella foto: un catturato sta in squadra o nella cassa.
++static uint16_t livelloDi(int16_t specie) {
++  if (pet.isEgg() && specie <= 0) return 0;
++  if (!pet.isEgg() && specie == pet.speciesId) return pet.level();
++  for (int i = TEAM_SLOTS - 1; i >= 0; i--)
++    if (i != pet.mainSlot && pet.team[i].species == specie) return Pet::levelOf(pet.team[i]);
++  for (int i = BANK_SLOTS - 1; i >= 0; i--)
++    if (pet.bank[i].species == specie) return Pet::levelOf(pet.bank[i]);
++  return 0;
++}
 +
 +static bool scatta(const uint16_t *fb, int16_t specie) {
 +  if (!SD_MMC.exists("/diario") && !SD_MMC.mkdir("/diario")) return false;
@@ -540,7 +552,7 @@ index 0000000..3f92cff
 +  free(jpg);
 +  if (!ok) return false;
 +  // l'indice per ultimo: se manca la corrente prima, la foto si riscrive e basta
-+  Voce v = { (uint16_t)(specie > 0 ? specie : 0), pet.isEgg() ? (uint16_t)0 : pet.level(), rtcEpoch() };
++  Voce v = { (uint16_t)(specie > 0 ? specie : 0), livelloDi(specie), rtcEpoch() };
 +  f = SD_MMC.open(INDICE, FILE_APPEND);
 +  ok = f && f.write((const uint8_t *)&v, sizeof(v)) == sizeof(v);
 +  if (f) f.close();
@@ -550,7 +562,8 @@ index 0000000..3f92cff
 +
 +void progressiFotoChiedi() { chiesta = true; }
 +
-+void progressiFotoTick(uint32_t ora, const uint16_t *schermo, bool acceso) {
++void progressiFotoTick(uint32_t ora, const uint16_t *schermo, bool acceso,
++                        bool lotta, int16_t scheda) {
 +  if (!base) {   // quello che c'era gia' all'accensione non e' una novita'
 +    memcpy(visto, pet.dexReg, sizeof(visto));
 +    base = true;
@@ -571,7 +584,12 @@ index 0000000..3f92cff
 +  }
 +  if (!schermo || !acceso) return;   // a schermo spento aspetta che si riaccenda
 +  int16_t specie = 0;
-+  if (nuova && ora - nuovaDa > 2500) specie = nuova;   // il tempo di vederlo comparire
++  // Dopo una cattura il gioco apre da solo la scheda del Pokedex: la foto e' quella.
++  // Schiuse, evoluzioni e scambi non la aprono: li' vale quello che c'e' a schermo.
++  if (nuova && lotta) nuovaDa = ora;
++  if (nuova && scheda == nuova) { if (!schedaDa) schedaDa = ora ? ora : 1; }
++  else schedaDa = 0;
++  if (nuova && (schedaDa ? ora - schedaDa > 700 : !lotta && ora - nuovaDa > 2500)) specie = nuova;
 +  else if (chiesta && ora - ultima > 2000) specie = pet.isEgg() ? 0 : pet.speciesId;
 +  else return;
 +  if (specie == nuova) nuova = 0;
@@ -638,10 +656,10 @@ index 0000000..3f92cff
 +}
 diff --git a/progressi_foto.h b/progressi_foto.h
 new file mode 100644
-index 0000000..0fa537a
+index 0000000..7f51ed9
 --- /dev/null
 +++ b/progressi_foto.h
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,18 @@
 +#pragma once
 +// Istantanee dello schermo: una da sola quando si registra una specie nuova, o
 +// a richiesta dall'app. Restano sulla scheda SD in /diario e vanno al telefono via
@@ -652,7 +670,8 @@ index 0000000..0fa537a
 +#define FOTO_LISTA_MAX 48
 +#define FOTO_LISTA_LEN (4 + FOTO_LISTA_MAX * 10)
 +
-+void progressiFotoTick(uint32_t ora, const uint16_t *schermo, bool acceso);  // nel loop()
++void progressiFotoTick(uint32_t ora, const uint16_t *schermo, bool acceso,
++                        bool lotta, int16_t scheda);   // nel loop(); scheda = Pokedex aperta su...
 +void progressiFotoChiedi();                       // "scatta adesso"
 +void progressiFotoLista(uint8_t out[FOTO_LISTA_LEN]);  // u16 totale, u8 n, 0, n x voce
 +bool progressiFotoNuovaLista();                   // true una volta, se e' cambiata
