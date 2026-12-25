@@ -57,6 +57,16 @@ jobs:
           dim=$(stat -c %s fw/app.bin)
           echo "Firmware: $dim byte su 6553600"
           test "$dim" -le 6553600
+      - name: Prepara l'aggiornamento via Wi-Fi
+        run: |
+          # stesso formato di tools/ota_manifesto.py del progetto originale
+          ver=$(grep -aoE '^\+#define FW_VERSION "[0-9.]+"' firmware/progressi.patch | grep -oE '[0-9][0-9.]+')
+          test -n "$ver"
+          rm -rf fw/ota && mkdir -p "fw/ota/v$ver"
+          cp fw/app.bin "fw/ota/v$ver/app-$ver.bin"
+          printf 'TPOTA 1\nversao %s\ntag v%s\nfw app-%s.bin %s %s\nfim\n' "$ver" "$ver" "$ver" \
+            "$(stat -c %s fw/app.bin)" "$(sha256sum fw/app.bin | cut -d' ' -f1)" > fw/ota/ota.txt
+          cat fw/ota/ota.txt
       - uses: actions/upload-artifact@v4
         with:
           name: fw
@@ -75,6 +85,7 @@ jobs:
         with:
           name: fw
           path: site/installa/fw
+      - run: rm -rf site/installa/ota && mv site/installa/fw/ota site/installa/ota
       - uses: actions/upload-pages-artifact@v3
         with:
           name: github-pages-${{ github.run_attempt }}

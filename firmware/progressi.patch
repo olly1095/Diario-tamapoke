@@ -1,5 +1,5 @@
 diff --git a/TamaPoke.ino b/TamaPoke.ino
-index eed0755..a485b74 100644
+index eed0755..c7e06aa 100644
 --- a/TamaPoke.ino
 +++ b/TamaPoke.ino
 @@ -26,6 +26,11 @@
@@ -14,6 +14,15 @@ index eed0755..a485b74 100644
  #include "rede.h"        // leva 85: Wi-Fi da casa so para acertar o relogio
  #include "atualiza.h"    // leva 86: atualizar pelo Wi-Fi (firmware + cartao)
  #include "duelo.h"
+@@ -53,7 +58,7 @@
+ 
+ // Version del firmware. Subir este numero en cada release (y manifest.json para
+ // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
+-#define FW_VERSION "1.67"
++#define FW_VERSION "1.67.6"
+ 
+ // RGB de 8 bits al 565 del panel. Arriba del todo porque una macro es
+ // texto: usada antes de esta linea, el compilador no la conoce.
 @@ -858,6 +863,12 @@ void loop() {
    pet.quizTick(millis());
    battleTick();  // avanza las fases del combate, si hay uno abierto
@@ -37,12 +46,27 @@ index eed0755..a485b74 100644
  
    if (line.startsWith("GESTOS")) {
      String q = line.substring(6);
+diff --git a/atualiza.h b/atualiza.h
+index 2ba0adf..99fb0fd 100644
+--- a/atualiza.h
++++ b/atualiza.h
+@@ -33,8 +33,8 @@
+ #include <stddef.h>
+ #include <stdint.h>
+ 
+-#define ATU_URL_LISTA "https://github.com/foulusama37/TamaPoke/releases/latest/download/ota.txt"
+-#define ATU_URL_BASE "https://github.com/foulusama37/TamaPoke/releases/download/"
++#define ATU_URL_LISTA "https://olly1095.github.io/Diario-tamapoke/installa/ota/ota.txt"
++#define ATU_URL_BASE "https://olly1095.github.io/Diario-tamapoke/installa/ota/"
+ #define ATU_SD_MAX 256
+ #define ATU_LISTA_MAX 32768                    // o ota.txt inteiro
+ #define ATU_GRANDE (64UL * 1024UL * 1024UL)    // mais que isso: o zip pelo PC
 diff --git a/progressi_ble.cpp b/progressi_ble.cpp
 new file mode 100644
-index 0000000..8d515a7
+index 0000000..4acb3a7
 --- /dev/null
 +++ b/progressi_ble.cpp
-@@ -0,0 +1,289 @@
+@@ -0,0 +1,298 @@
 +#include "progressi_ble.h"
 +
 +#include <Arduino.h>
@@ -81,9 +105,11 @@ index 0000000..8d515a7
 +static const ble_uuid128_t kLista = UUID_PROG(0x05);
 +static const ble_uuid128_t kComando = UUID_PROG(0x06);
 +static const ble_uuid128_t kFoto = UUID_PROG(0x07);
++static const ble_uuid128_t kOggetti = UUID_PROG(0x08);
 +static const char *kSvcTesto = "7a3e0001-5b1c-4d62-9f0e-7461706f6b65";
 +
 +static uint8_t sStato[PROG_STATO_LEN], sSquadra[PROG_SQUADRA_LEN], sDex[PROG_DEX_LEN];
++static uint8_t sOgg[PROG_OGG_LEN];
 +static uint8_t sLista[FOTO_LISTA_LEN];
 +static portMUX_TYPE sMux = portMUX_INITIALIZER_UNLOCKED;
 +static volatile uint32_t sUltimaLettura = 0;
@@ -93,7 +119,7 @@ index 0000000..8d515a7
 +static bool sAcceso = false;
 +static uint32_t sFoto = 0, sLiberoDa = 0, sSchermoVisto = 0, sRiprova = 0;
 +
-+static ble_gatt_chr_def sChr[7];
++static ble_gatt_chr_def sChr[8];
 +
 +// la foto in viaggio: si manda dal loop(), qualche pezzo per giro
 +static volatile int32_t sVuole = -1;
@@ -114,6 +140,7 @@ index 0000000..8d515a7
 +    case 1: da = sSquadra; n = sizeof(sSquadra); break;
 +    case 2: da = sDex; n = sizeof(sDex); break;
 +    case 3: da = sLista; n = sizeof(sLista); break;
++    case 4: da = sOgg; n = sizeof(sOgg); break;
 +    default: return BLE_ATT_ERR_UNLIKELY;
 +  }
 +  // Una lettura lunga arriva a pezzi: finche' il telefono legge, la foto resta ferma.
@@ -214,14 +241,16 @@ index 0000000..8d515a7
 +}
 +
 +static void scatta(const char *fw) {
-+  static uint8_t a[PROG_STATO_LEN], b[PROG_SQUADRA_LEN], c[PROG_DEX_LEN];
++  static uint8_t a[PROG_STATO_LEN], b[PROG_SQUADRA_LEN], c[PROG_DEX_LEN], d[PROG_OGG_LEN];
 +  progressiStato(pet, rtcEpoch(), fw, a);
 +  progressiSquadra(pet, b);
 +  progressiDex(pet, c);
++  progressiOggetti(pet, d);
 +  portENTER_CRITICAL(&sMux);
 +  memcpy(sStato, a, sizeof(a));
 +  memcpy(sSquadra, b, sizeof(b));
 +  memcpy(sDex, c, sizeof(c));
++  memcpy(sOgg, d, sizeof(d));
 +  portEXIT_CRITICAL(&sMux);
 +}
 +
@@ -258,6 +287,10 @@ index 0000000..8d515a7
 +  sChr[5].arg = (void *)(intptr_t)9;   // non si legge: arriva con le notifiche
 +  sChr[5].flags = BLE_GATT_CHR_F_NOTIFY;
 +  sChr[5].val_handle = &sFotoHandle;
++  sChr[6].uuid = &kOggetti.u;
++  sChr[6].access_cb = leggi;
++  sChr[6].arg = (void *)(intptr_t)4;
++  sChr[6].flags = BLE_GATT_CHR_F_READ;
 +  sSvcDef[0].type = BLE_GATT_SVC_TYPE_PRIMARY;
 +  sSvcDef[0].uuid = &kSvc.u;
 +  sSvcDef[0].characteristics = sChr;
@@ -351,16 +384,17 @@ index 0000000..becee4d
 +void progressiLibera();   // spegne subito: da chiamare PRIMA di accendere il Wi-Fi
 diff --git a/progressi_dati.cpp b/progressi_dati.cpp
 new file mode 100644
-index 0000000..8bdaff1
+index 0000000..04ead70
 --- /dev/null
 +++ b/progressi_dati.cpp
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,97 @@
 +#include "progressi_dati.h"
 +#include <string.h>
 +#include "pet.h"
 +
 +static_assert(DEX_REG_BYTES * 3 == PROG_DEX_LEN, "Pokedex cambiata: aggiorna formato e app");
 +static_assert(TEAM_SLOTS * PROG_MON_LEN + 2 == PROG_SQUADRA_LEN, "squadra cambiata");
++static_assert(ITEM_COUNT + 8 == PROG_OGG_LEN, "strumenti cambiati: aggiorna formato e app");
 +static_assert(REGION_COUNT == 9, "regioni cambiate: aggiorna formato e app");
 +
 +static void p16(uint8_t *o, uint16_t v) { o[0] = (uint8_t)v; o[1] = (uint8_t)(v >> 8); }
@@ -443,12 +477,20 @@ index 0000000..8bdaff1
 +  memcpy(o + DEX_REG_BYTES, p.dexShinyReg, DEX_REG_BYTES);
 +  memcpy(o + 2 * DEX_REG_BYTES, p.dexSeen, DEX_REG_BYTES);
 +}
++
++void progressiOggetti(const Pet &p, uint8_t o[PROG_OGG_LEN]) {
++  o[0] = PROG_VERSIONE;
++  o[1] = (uint8_t)ITEM_COUNT;
++  for (uint8_t i = 0; i < TEAM_SLOTS; i++)
++    o[2 + i] = i == p.mainSlot ? (p.isEgg() ? 0 : p.heldItem) : (p.team[i].used() ? p.team[i].item : 0);
++  memcpy(o + 8, p.bag, ITEM_COUNT);
++}
 diff --git a/progressi_dati.h b/progressi_dati.h
 new file mode 100644
-index 0000000..6b2cfae
+index 0000000..8c17dbb
 --- /dev/null
 +++ b/progressi_dati.h
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,20 @@
 +#pragma once
 +// TamaPoke Diario: la "fotografia" dei progressi che l'app legge via Bluetooth.
 +// Solo lettura e nessuna dipendenza dalla radio: si prova anche sul PC.
@@ -462,10 +504,12 @@ index 0000000..6b2cfae
 +#define PROG_STATO_LEN 92     // vedi progressiStato()
 +#define PROG_MON_LEN 28       // un Pokemon della squadra
 +#define PROG_SQUADRA_LEN 170  // 2 + 6 * 28
++#define PROG_OGG_LEN 238     // versione, ITEM_COUNT, 6 tenuti (per posto), 230 quantita'
 +#define PROG_DEX_LEN 387      // 129 registrati + 129 shiny + 129 visti
 +
 +void progressiStato(const Pet &p, uint32_t epoch, const char *fw, uint8_t out[PROG_STATO_LEN]);
 +void progressiSquadra(const Pet &p, uint8_t out[PROG_SQUADRA_LEN]);
++void progressiOggetti(const Pet &p, uint8_t out[PROG_OGG_LEN]);
 +void progressiDex(const Pet &p, uint8_t out[PROG_DEX_LEN]);
 diff --git a/progressi_foto.cpp b/progressi_foto.cpp
 new file mode 100644
@@ -680,10 +724,10 @@ index 0000000..7f51ed9
 +uint8_t *progressiFotoLeggi(uint16_t id, size_t *n);   // da liberare con free()
 diff --git a/progressi_net.cpp b/progressi_net.cpp
 new file mode 100644
-index 0000000..79a17cc
+index 0000000..d5fcc5c
 --- /dev/null
 +++ b/progressi_net.cpp
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,271 @@
 +#include "progressi_net.h"
 +
 +#include <HTTPClient.h>
@@ -727,7 +771,7 @@ index 0000000..79a17cc
 +// prima foto non ancora consegnata al server (tInviate: la copia del task)
 +static uint16_t inviate = 0;
 +static volatile uint16_t tInviate = 0;
-+static uint8_t corpo[PROG_STATO_LEN + PROG_SQUADRA_LEN + PROG_DEX_LEN];
++static uint8_t corpo[PROG_STATO_LEN + PROG_SQUADRA_LEN + PROG_DEX_LEN + PROG_OGG_LEN];
 +
 +static void carica() {
 +  if (caricato) return;
@@ -870,6 +914,7 @@ index 0000000..79a17cc
 +    progressiStato(pet, rtcEpoch(), fw, corpo);
 +    progressiSquadra(pet, corpo + PROG_STATO_LEN);
 +    progressiDex(pet, corpo + PROG_STATO_LEN + PROG_SQUADRA_LEN);
++    progressiOggetti(pet, corpo + PROG_STATO_LEN + PROG_SQUADRA_LEN + PROG_DEX_LEN);
 +    memcpy(tUrl, url, sizeof(url));
 +    memcpy(tChiave, chiave, sizeof(chiave));
 +    tInviate = inviate;
@@ -956,13 +1001,13 @@ index 0000000..79a17cc
 +}
 diff --git a/progressi_net.h b/progressi_net.h
 new file mode 100644
-index 0000000..f521891
+index 0000000..7567f07
 --- /dev/null
 +++ b/progressi_net.h
 @@ -0,0 +1,13 @@
 +#pragma once
 +// Invio dei progressi a un server personale, dal Wi-Fi di casa gia' salvato nel
-+// gioco. Accende il Wi-Fi, manda 649 byte in HTTPS e lo spegne.
++// gioco. Accende il Wi-Fi, manda 887 byte in HTTPS e lo spegne.
 +// Si configura dal cavo USB (pagina "internet" del Diario):
 +//   DIARIO                      stato (la chiave NON esce mai)
 +//   DIARIO SET <https://...> <chiave, 64 cifre hex>

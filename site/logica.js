@@ -15,7 +15,7 @@ function testo(dv,o,n){
 }
 function bandiere(f){return{uovo:!!(f&1),shiny:!!(f&2),femmina:!!(f&4),sesso:!!(f&8),dorme:!!(f&16),evolve:!!(f&32)}}
 
-function leggiFoto(ds,dq,dd){
+function leggiFoto(ds,dq,dd,dz){
   if(ds.byteLength!==92||dq.byteLength!==170||dd.byteLength!==387)throw Error('Dati incompleti: riprova.');
   if(ds.getUint8(0)!==1||dq.getUint8(0)!==1)throw Error('Il firmware è più nuovo dell\u2019app: aggiorna l\u2019app.');
   const u8=o=>ds.getUint8(o),u16=o=>ds.getUint16(o,true),u32=o=>ds.getUint32(o,true),six=(d,o)=>Array.from({length:6},(_,i)=>d.getUint8(o+i));
@@ -25,9 +25,16 @@ function leggiFoto(ds,dq,dd){
     vittorie:u32(62),catture:u16(66),regione:u8(68),palestre:Array.from({length:9},(_,i)=>u8(70+i)),fw:testo(ds,84,8)};
   const squadra=[];
   for(let i=0;i<6;i++){const o=2+i*28,sp=dq.getInt16(o,true);if(sp<1)continue;
-    squadra.push({...bandiere(dq.getUint8(o+14)),sp,lv:dq.getUint16(o+2,true),exp:dq.getUint32(o+4,true),geni:six(dq,o+8),form:dq.getUint8(o+15),nick:testo(dq,o+16,12),titolare:i===dq.getUint8(1)})}
+    squadra.push({posto:i,...bandiere(dq.getUint8(o+14)),sp,lv:dq.getUint16(o+2,true),exp:dq.getUint32(o+4,true),geni:six(dq,o+8),form:dq.getUint8(o+15),nick:testo(dq,o+16,12),titolare:i===dq.getUint8(1)})}
   const arr=o=>Array.from(new Uint8Array(dd.buffer,dd.byteOffset+o,129));
-  return{p,squadra,ora:ds.getUint32(80,true),reg:arr(0),shiny:arr(129),visti:arr(258)};
+  // gli strumenti ci sono solo con i firmware recenti
+  let borsa=null;
+  if(dz&&dz.byteLength===238&&dz.getUint8(0)===1&&dz.getUint8(1)===STRUMENTI.length){
+    borsa=Array.from({length:STRUMENTI.length},(_,i)=>dz.getUint8(8+i));
+    for(const m of squadra)m.tiene=dz.getUint8(2+m.posto);
+    p.tiene=dz.getUint8(2+dq.getUint8(1));
+  }
+  return{p,squadra,borsa,ora:ds.getUint32(80,true),reg:arr(0),shiny:arr(129),visti:arr(258)};
 }
 const conta=a=>{let n=0;for(let i=1;i<=1025;i++)if(bit(a,i))n++;return n};
 const vuoto=()=>({v:1,foto:null,quando:0,dexData:{},shinyData:{},medData:{},allevati:[],giorni:{}});

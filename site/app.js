@@ -1,7 +1,7 @@
 const $=s=>document.querySelector(s),CHIAVE='diario-tamapoke';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const SVC='7a3e0001-5b1c-4d62-9f0e-7461706f6b65',CHR=[2,3,4].map(n=>'7a3e000'+n+'-5b1c-4d62-9f0e-7461706f6b65'),CHF=[5,6,7].map(n=>'7a3e000'+n+'-5b1c-4d62-9f0e-7461706f6b65');
-let rete=leggiRete(),erroreRete='',db=carica(),vista='oggi',esempio=false,disp=null,chrs=null,timer=null,leggendo=false,canali=null,prendendo=false,stadio='',filtro={q:'',r:'',s:'tutti'},quanti=60;
+let rete=leggiRete(),erroreRete='',db=carica(),vista='oggi',esempio=false,disp=null,chrs=null,timer=null,leggendo=false,canali=null,chOgg=null,tasca=0,prendendo=false,stadio='',filtro={q:'',r:'',s:'tutti'},quanti=60;
 
 function carica(){try{const d=JSON.parse(localStorage.getItem(CHIAVE));if(d&&d.v===1&&Array.isArray(d.allevati))return d}catch{}return vuoto()}
 // ---------- internet: indirizzo del server e chiave di sola lettura
@@ -21,7 +21,7 @@ async function scarica(){
     if(x.status===404){erroreRete='Aspetto il primo invio del TamaPoke';return}
     if(!x.ok)throw 0;
     const b=await x.arrayBuffer(),q=Number(x.headers.get('X-Quando'))||0;
-    const f=leggiFoto(new DataView(b,0,Math.min(92,b.byteLength)),new DataView(b,Math.min(92,b.byteLength),Math.min(170,Math.max(0,b.byteLength-92))),new DataView(b,Math.min(262,b.byteLength)));
+    const f=leggiFoto(new DataView(b,0,Math.min(92,b.byteLength)),new DataView(b,Math.min(92,b.byteLength),Math.min(170,Math.max(0,b.byteLength-92))),new DataView(b,Math.min(262,b.byteLength),Math.min(387,Math.max(0,b.byteLength-262))),b.byteLength===887?new DataView(b,649):null);
     erroreRete='';
     if(rete!==n)return;
     if(esempio){esempio=false;db=carica()}
@@ -56,7 +56,7 @@ async function collega(){
       $('#stato').textContent='Mi collego…';
       const s=await(await disp.gatt.connect()).getPrimaryService(SVC);
       const c=[];for(const u of CHR)c.push(await s.getCharacteristic(u));
-      chrs=c;canali=null;
+      chrs=c;canali=null;chOgg=await s.getCharacteristic(SVC.replace('0001-','0008-')).catch(()=>null);
       try{const f=[];for(const u of CHF)f.push(await s.getCharacteristic(u));await f[2].startNotifications();canali=f}catch{}   // firmware senza istantanee
       clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)leggi().then(prendiRicordi).catch(()=>{})},30000);
     }
@@ -129,6 +129,7 @@ async function leggi(){
   if(leggendo||!chrs)return;leggendo=true;
   try{
     const c=chrs,v=[];for(const x of c)v.push(await x.readValue());
+    if(chOgg)v.push(await chOgg.readValue().catch(()=>null));
     const f=leggiFoto(...v);
     if(esempio){esempio=false;db=carica()}
     aggiungi(f,Date.now());salva();aggiornaStato();
@@ -166,7 +167,7 @@ function oggi(){
   h+=bisogni(p);
   if(!p.uovo){
     const a=p.lv**3,b=(p.lv+1)**3,pc=p.lv>=100?100:Math.max(0,Math.min(100,(p.exp-a)/(b-a)*100)),[ev,el]=EVO[p.sp-1];
-    h+=`<h2>Crescita</h2><div class="foglio"><div class="riga su"><span>${p.lv>=100?'Livello massimo':'Verso il livello '+(p.lv+1)}</span><span>${Math.floor(pc)}%</span></div>${barra(pc,'alta')}${riga('Evoluzione',p.evolve?'Pronta':ev?esc(NOMI[ev-1])+(el>0&&el<=100?' dal livello '+el:''):'Forma finale')}${riga('Età',eta(p.eta))}${riga('PS',p.ps+' / '+p.psMax)}${riga('Legame',p.legame)}${riga('Peso',p.peso)}${riga('Sviste',p.sviste)}</div>
+    h+=`<h2>Crescita</h2><div class="foglio"><div class="riga su"><span>${p.lv>=100?'Livello massimo':'Verso il livello '+(p.lv+1)}</span><span>${Math.floor(pc)}%</span></div>${barra(pc,'alta')}${riga('Evoluzione',p.evolve?'Pronta':ev?esc(NOMI[ev-1])+(el>0&&el<=100?' dal livello '+el:''):'Forma finale')}${riga('Età',eta(p.eta))}${riga('PS',p.ps+' / '+p.psMax)}${riga('Legame',p.legame)}${riga('Peso',p.peso)}${riga('Sviste',p.sviste)}${p.tiene?riga('Tiene',esc(STRUMENTI[p.tiene]||'?')):''}</div>
     <h2>Statistiche</h2><div class="foglio stat"><p class="quieto">Allenamento e geni</p>${['PS','Attacco','Difesa','Att. Speciale','Dif. Speciale','Velocità'].map((n,i)=>`<div><span>${n}</span>${barra(p.allen[i])}<b>${p.allen[i]}</b><small>${p.geni[i]}%</small></div>`).join('')}</div>`;
   }
   const altri=squadra.filter(m=>!m.titolare);
@@ -174,6 +175,20 @@ function oggi(){
   return h+`<h2>Avventura</h2><div class="foglio">${riga('Vittorie',num(p.vittorie))}${riga('Catture',num(p.catture))}${riga('Regione attuale',REGIONI[p.regione]||'?')}${p.palestre.map((n,i)=>n?riga('Sfide vinte a '+REGIONI[i],n):'').join('')}</div>`;
 }
 
+// ---------- zaino
+const TASCHE=[['Da tenere',0],['Lotta',1],['Ball',2],['Pietre',3],['Chiave',4]];
+const DISEGNO=['M8 4a4 4 0 0 1 8 0l1 3h2a1 1 0 0 1 1 1l1 13H3L4 8a1 1 0 0 1 1-1h2Zm2 3h4l-.6-3a1.500 1.500 0 0 0-2.800 0Z','M9 2h6v3l-1 1v3l4 7a4 4 0 0 1-3.500 6h-5A4 4 0 0 1 6 16l4-7V6L9 5Zm1 11-2 4a2 2 0 0 0 1.500 3h5a2 2 0 0 0 1.500-3l-2-4Z','M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18Zm-3 4a7 7 0 0 0-3 5h2.500a5 5 0 0 1 2-3.500Z','M7 3h10l5 7-10 12L2 10Zm1.500 2L6 9h4Zm7 0L14 9h4ZM9 11l3 7 3-7Z','M8 6a6 6 0 1 1-1 11.900A6 6 0 0 1 8 6Zm0 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm5 0h9v4h-2v3h-3v-3h-4Z'];
+const icona=t=>`<svg class="sim" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="${DISEGNO[t]}"/></svg>`;
+function zaino(){
+  const f=db.foto,b=f.borsa;
+  if(!b)return `<section class="vuoto"><h2>Lo zaino è ancora chiuso</h2><p>Per vedere gli strumenti serve l’ultimo firmware del Diario, dalla versione 1.67.6. Dopo averlo installato, aspetta il primo invio.</p><div class="gruppo"><a class="secondario bottone" href="installa/">Pagina di installazione</a></div></section>`;
+  const conti=TASCHE.map(([,t])=>b.reduce((n,q,i)=>n+(q&&TASCA[i]===t?1:0),0));
+  if(!conti[tasca]&&conti.some(Boolean))tasca=conti.findIndex(Boolean);
+  const cose=b.map((q,i)=>[i,q]).filter(([i,q])=>q&&i&&TASCA[i]===tasca).sort((x,y)=>STRUMENTI[x[0]].localeCompare(STRUMENTI[y[0]],'it'));
+  return `<h2 class="primo">Tenuti dalla squadra</h2>${f.squadra.length?`<div class="foglio tenuti">${f.squadra.map((m,i)=>`<div style="--i:${i}">${figurina(m.sp,{tag:'span',shiny:m.shiny,form:m.form})}<span class="chi"><b>${esc(m.nick||nome(m.sp,m.form))}</b><small class="${m.tiene?'':'vuota'}">${m.tiene?esc(STRUMENTI[m.tiene]||'?'):'Non tiene niente'}</small></span>${m.tiene?`<i class="cosa k${TASCA[m.tiene]||0}">${icona(TASCA[m.tiene]||0)}</i>`:''}</div>`).join('')}</div>`:'<p class="quieto">La squadra è ancora vuota.</p>'}
+  <h2>Nella borsa</h2><div class="tasche" role="group" aria-label="Tasca">${TASCHE.map(([n],i)=>`<button data-t="${i}" aria-pressed="${i===tasca}" ${conti[i]?'':'disabled'}><i class="cosa k${i}">${icona(i)}</i><b>${n}</b><small>${conti[i]}</small></button>`).join('')}</div>
+  ${cose.length?`<ul class="borsa">${cose.map(([i,q],k)=>`<li style="--i:${Math.min(k,20)}"><i class="cosa k${tasca}">${icona(tasca)}</i><b>${esc(STRUMENTI[i])}</b><span>×${q}</span></li>`).join('')}</ul>`:'<p class="quieto">La borsa è vuota.</p>'}`;
+}
 const inizio=r=>r>1?FINE_REGIONE[r-2]+1:1;
 function listaDex(){
   const f=db.foto,q=filtro.q.trim().toLowerCase(),r=+filtro.r,tutte=q||filtro.s!=='tutti'&&r===0,da=tutte||!r?1:inizio(r),a=tutte||!r?1025:FINE_REGIONE[r-1],o=[];
@@ -229,7 +244,7 @@ function disegna(entra=false){
   const aperti=[...document.querySelectorAll('.all')].map(d=>d.open),px=$('.pagine')?.scrollLeft;
   if(!filtro.r&&db.foto)filtro.r=String((db.foto.p.regione||0)+1);
   const v=$('#vista');v.classList.toggle('entra',entra);
-  v.innerHTML=(esempio?'<div class="gruppo prova"><button class="secondario" data-a="bustina">Apri una bustina</button><button class="secondario" data-a="fine">Esci dall’esempio</button></div>':'')+(db.foto?{oggi,dex,medaglie,diario}[vista]():vuotoHtml());
+  v.innerHTML=(esempio?'<div class="gruppo prova"><button class="secondario" data-a="bustina">Apri una bustina</button><button class="secondario" data-a="fine">Esci dall’esempio</button></div>':'')+(db.foto?{oggi,dex,zaino,medaglie,diario}[vista]():vuotoHtml());
   if(!entra)document.querySelectorAll('.all').forEach((d,i)=>{if(aperti[i])d.open=true});
   const pg=$('.pagine');if(pg){if(px!=null&&!entra)pg.scrollLeft=px;else{const c=pg.querySelector('[aria-pressed=true]');if(c)pg.scrollLeft=c.offsetLeft-60}}
   if(entra&&!calmo.matches)document.querySelectorAll('#vista [data-n]').forEach(contaSu);
@@ -279,7 +294,7 @@ function mostraEsempio(){
   on(reg,1,4,16,19,25);on(vis,41,74,150);
   let t=mk(4,9,A,{nick:'Brace',titolare:true});registra(db,{p:{...base,...t,medaglie:0,serie:3,vittorie:6,catture:4},squadra:[t],reg:[...reg],shiny:[...sh],visti:vis},ora-6*G);
   on(reg,5,133);t=mk(5,17,A,{nick:'Brace',titolare:true});registra(db,{p:{...base,...t,medaglie:1,serie:6,vittorie:21,catture:9},squadra:[t,mk(133,14,B,{femmina:true})],reg:[...reg],shiny:[...sh],visti:vis},ora-3*G);
-  on(reg,7,129,54);on(sh,129);t=mk(5,24,A,{nick:'Brace',titolare:true});registra(db,{p:{...base,...t,medaglie:1|16|1<<16,serie:9,vittorie:38,catture:15},squadra:[t,mk(133,19,B,{femmina:true}),mk(129,12,B,{shiny:true})],reg:[...reg],shiny:[...sh],visti:vis},ora);
+  on(reg,7,129,54);on(sh,129);t=mk(5,24,A,{nick:'Brace',titolare:true});registra(db,{p:{...base,...t,medaglie:1|16|1<<16,serie:9,vittorie:38,catture:15},borsa:STRUMENTI.map((_,i)=>({2:4,3:7,9:1,28:12,29:3,58:6,59:1,227:2}[i]||(TASCA[i]===3&&i%9===0?1:0))),squadra:[{...t,tiene:12},mk(133,19,B,{femmina:true,tiene:1}),mk(129,12,B,{shiny:true})],reg:[...reg],shiny:[...sh],visti:vis},ora);
   novita={sp:[],med:[],evo:[]};aggiornaStato();disegna(true);
 }
 
@@ -296,6 +311,7 @@ $('#scheda').addEventListener('click',e=>{if(e.target===e.currentTarget)e.curren
 document.addEventListener('click',async e=>{
   const ri=e.target.closest('[data-ric]');if(ri){vediRicordo(ri.dataset.ric);return}
   const g=e.target.closest('[data-fig]');if(g){scheda(+g.dataset.fig);return}
+  const ta=e.target.closest('[data-t]');if(ta){tasca=+ta.dataset.t;disegna();$('.borsa')?.classList.add('nuova');return}
   const pg=e.target.closest('[data-r]');
   if(pg){filtro.r=pg.dataset.r;filtro.q='';$('#q').value='';quanti=60;document.querySelectorAll('.pagine button').forEach(b=>b.setAttribute('aria-pressed',b===pg));$('#vista').classList.add('entra');$('#lista').innerHTML=listaDex();return}
   const a=e.target.closest('[data-a]')?.dataset.a;
