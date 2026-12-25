@@ -51,13 +51,13 @@ function mappa(v,min){
 function spedizione(){
   const e=db.foto.viaggi?.sped;if(!e)return'';
   const s=(inizioMs(e.desde)+TETTO*60000-Date.now())/1000;
-  return `<h2>Mega Spedizione</h2><div class="foglio"><div class="riga"><span>Cercano</span><span>${esc(STRUMENTI[e.item]||'?')}</span></div><div class="riga"><span>${s>0?'Tornano tra':'Sono tornati'}</span><span ${s>0?'data-sped':''}>${s>0?durata(s):'Ritirali sul TamaPoke'}</span></div>${barra((1-Math.max(0,s)/(TETTO*60))*100,'alta')}<div class="linea" style="padding:4px 0 10px">${e.chi.map(c=>figurina(c.sp,{tag:'span',shiny:c.shiny})).join('')}</div></div>`;
+  return `<h2>Spedizione Mega</h2><div class="foglio"><div class="riga"><span>Cercano</span><span>${esc(STRUMENTI[e.item]||'?')}</span></div><div class="riga"><span>${s>0?'Tornano tra':'Sono tornati'}</span><span ${s>0?'data-sped':''}>${s>0?durata(s):'Ritirali sul TamaPoke'}</span></div>${barra((1-Math.max(0,s)/(TETTO*60))*100,'alta')}<div class="linea" style="padding:4px 0 10px">${e.chi.map(c=>figurina(c.sp,{tag:'span',shiny:c.shiny})).join('')}</div></div>`;
 }
 function pViaggio(){
   const f=db.foto,v=viaggio(),st=[...(db.viaggi||[])].reverse();
   let h='<button class="secondario torna" data-a="torna">Torna a Oggi</button>';
   if(!f.viaggi)h+='<h2>Avventura dal vivo</h2><p>Per seguirla serve il firmware 1.67.10: sul TamaPoke apri Impostazioni, Wi-Fi e cerca gli aggiornamenti.</p>';
-  else if(!v)h+='<h2>Nessuno è in viaggio</h2><p>Sul TamaPoke premi il pulsante della mappa e scegli Avventura. Se è collegato al Wi-Fi, qui la vedrai partire dopo circa un minuto.</p>';
+  else if(!v)h+='<h2>Nessuno è in viaggio</h2><p>Avvia un’avventura sul TamaPoke. Se è collegato al Wi-Fi, qui la vedrai partire dopo circa un minuto.</p>';
   else{
     const min=minuti(v),t=trovati(v.cose,min),max=min>=TETTO,g=crescita(min),nomeT=esc(f.p.nick||nome(f.p.sp,f.p.form));
     h+=`${scenaViva(v,min)}<div class="tempo"><span><small>${max?'Viaggio completo':'In viaggio da'}</small><b class="crono" data-crono></b></span><span><small>${max||t.length>=8?'Oggetti':'Prossima tappa tra'}</small><b class="crono" ${max||t.length>=8?'':'data-tappa'}>${max||t.length>=8?t.length:''}</b></span></div>${max?'<p class="stato-pet">Di più non possono fare: richiamali dal TamaPoke!</p>':''}
