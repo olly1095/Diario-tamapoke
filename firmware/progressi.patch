@@ -468,11 +468,12 @@ index 0000000..6b2cfae
 +void progressiDex(const Pet &p, uint8_t out[PROG_DEX_LEN]);
 diff --git a/progressi_foto.cpp b/progressi_foto.cpp
 new file mode 100644
-index 0000000..0ed09f8
+index 0000000..3f92cff
 --- /dev/null
 +++ b/progressi_foto.cpp
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,164 @@
 +#include "progressi_foto.h"
++#include "progressi_net.h"
 +
 +#include <Arduino.h>
 +#include <SD_MMC.h>
@@ -578,6 +579,19 @@ index 0000000..0ed09f8
 +  ultima = ora;
 +  if (!sd() || !scatta(schermo, specie)) Serial.println("[foto] non riuscita");
 +  cambiata = true;
++  progressiNetPresto();
++}
++
++uint16_t progressiFotoTotale() { return sd() ? totale() : 0; }
++
++bool progressiFotoVoce(uint16_t id, uint16_t *specie, uint16_t *livello, uint32_t *quando) {
++  if (!sd()) return false;
++  File f = SD_MMC.open(INDICE, FILE_READ);
++  Voce v;
++  bool ok = f && f.seek((uint32_t)id * sizeof(Voce)) && f.read((uint8_t *)&v, sizeof(v)) == (int)sizeof(v);
++  if (f) f.close();
++  if (ok) { *specie = v.specie; *livello = v.livello; *quando = v.quando; }
++  return ok;
 +}
 +
 +bool progressiFotoNuovaLista() {
@@ -624,14 +638,14 @@ index 0000000..0ed09f8
 +}
 diff --git a/progressi_foto.h b/progressi_foto.h
 new file mode 100644
-index 0000000..cd5f756
+index 0000000..0fa537a
 --- /dev/null
 +++ b/progressi_foto.h
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,17 @@
 +#pragma once
 +// Istantanee dello schermo: una da sola quando si registra una specie nuova, o
-+// a richiesta dall'app. Restano sulla scheda SD in /diario e vanno al telefono
-+// solo via Bluetooth; non passano mai da internet.
++// a richiesta dall'app. Restano sulla scheda SD in /diario e vanno al telefono via
++// Bluetooth o, se configurato, tramite il server personale.
 +#include <stdint.h>
 +#include <stddef.h>
 +
@@ -642,13 +656,15 @@ index 0000000..cd5f756
 +void progressiFotoChiedi();                       // "scatta adesso"
 +void progressiFotoLista(uint8_t out[FOTO_LISTA_LEN]);  // u16 totale, u8 n, 0, n x voce
 +bool progressiFotoNuovaLista();                   // true una volta, se e' cambiata
++uint16_t progressiFotoTotale();
++bool progressiFotoVoce(uint16_t id, uint16_t *specie, uint16_t *livello, uint32_t *quando);
 +uint8_t *progressiFotoLeggi(uint16_t id, size_t *n);   // da liberare con free()
 diff --git a/progressi_net.cpp b/progressi_net.cpp
 new file mode 100644
-index 0000000..730d939
+index 0000000..79a17cc
 --- /dev/null
 +++ b/progressi_net.cpp
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,270 @@
 +#include "progressi_net.h"
 +
 +#include <HTTPClient.h>
@@ -689,6 +705,9 @@ index 0000000..730d939
 +static char url[129] = "", chiave[65] = "";
 +// copie per il task: SET o OFF durante un invio non le toccano
 +static char tUrl[129], tChiave[65];
++// prima foto non ancora consegnata al server (tInviate: la copia del task)
++static uint16_t inviate = 0;
++static volatile uint16_t tInviate = 0;
 +static uint8_t corpo[PROG_STATO_LEN + PROG_SQUADRA_LEN + PROG_DEX_LEN];
 +
 +static void carica() {
@@ -698,6 +717,7 @@ index 0000000..730d939
 +  if (!p.begin("diario", true)) return;
 +  if (p.isKey("url")) p.getString("url", url, sizeof(url));
 +  if (p.isKey("k")) p.getString("k", chiave, sizeof(chiave));
++  inviate = p.getUShort("inviate", 0);
 +  p.end();
 +  if (strlen(chiave) != 64) url[0] = 0;
 +}
@@ -714,7 +734,7 @@ index 0000000..730d939
 +  return p;
 +}
 +
-+static int unaProva(int prova) {
++static int unaProva(int prova, const char *dove, uint8_t *dati, size_t quanti, const char *extra) {
 +  NetworkClientSecure cli;
 +  // la seconda prova usa il pacchetto completo della scheda, le altre le nostre radici
 +  if (prova == 2) cli.setCACertBundle(crtDiarioIni, (size_t)(crtDiarioFim - crtDiarioIni));
@@ -725,10 +745,11 @@ index 0000000..730d939
 +  http.setConnectTimeout(15000);
 +  http.setReuse(false);
 +  int c = -1;
-+  if (http.begin(cli, tUrl)) {
++  if (http.begin(cli, dove)) {
 +    http.addHeader("Content-Type", "application/octet-stream");
 +    http.addHeader("Authorization", String("Bearer ") + tChiave);
-+    c = http.PUT(corpo, sizeof(corpo));
++    if (extra) http.addHeader("X-Dati", extra);
++    c = http.PUT(dati, quanti);
 +    if (c < 0) {
 +      char t[8];
 +      int e = cli.lastError(t, sizeof(t));
@@ -741,6 +762,28 @@ index 0000000..730d939
 +  }
 +  cli.stop();
 +  return c;
++}
++
++// Dopo i progressi, le foto in attesa: al massimo tre per volta. Il server risponde
++// 201; qualunque altra cosa (anche un server vecchio) vuol dire "non consegnata".
++static void inviaFoto(int prova) {
++  uint16_t tot = progressiFotoTotale();
++  if (tInviate > tot) tInviate = 0;   // scheda SD nuova
++  for (int k = 0; k < 3 && tInviate < tot && !ceduto; k++) {
++    uint16_t id = tInviate, sp, lv;
++    uint32_t q;
++    size_t n = 0;
++    uint8_t *jpg = progressiFotoVoce(id, &sp, &lv, &q) ? progressiFotoLeggi(id, &n) : nullptr;
++    if (!jpg) { tInviate = id + 1; continue; }   // foto mancante: si passa oltre
++    char dove[170], dati[40];
++    snprintf(dove, sizeof(dove), "%.*s/ricordi/%u-%lu", (int)(strlen(tUrl) - 5), tUrl, id, (unsigned long)q);
++    uint32_t ora = rtcEpoch();
++    snprintf(dati, sizeof(dati), "%u,%u,%lu", sp, lv, (unsigned long)(ora > q ? ora - q : 0));
++    int c = unaProva(prova, dove, jpg, n, dati);
++    free(jpg);
++    if (c != 201) return;
++    tInviate = id + 1;
++  }
 +}
 +
 +static void invia(void *) {
@@ -762,8 +805,9 @@ index 0000000..730d939
 +  }
 +  int c = dns ? -1 : -40;
 +  for (int prova = 1; dns && prova <= 3 && c < 0 && !ceduto; prova++) {
-+    c = unaProva(prova);   // funzione a parte: i distruttori girano prima di vTaskDelete
++    c = unaProva(prova, tUrl, corpo, sizeof(corpo), nullptr);   // funzione a parte: i distruttori girano prima di vTaskDelete
 +    if (c < 0) vTaskDelay(pdMS_TO_TICKS(1000));
++    else if (c == 200) inviaFoto(prova);
 +  }
 +  esito = c;
 +  finito = true;
@@ -776,7 +820,18 @@ index 0000000..730d939
 +  fase = FERMO;
 +  ultimoEsito = e;
 +  prossimo = ora + (e == 200 ? (usbPresent() ? OGNI_USB_MS : OGNI_BAT_MS) : RIPROVA_MS);
++  if (e == 200 && tInviate != inviate) {
++    inviate = tInviate;
++    Preferences p;
++    if (p.begin("diario", false)) p.putUShort("inviate", inviate);
++    p.end();
++    if (inviate < progressiFotoTotale()) prossimo = ora + 60000;   // ne restano
++  }
 +  Serial.printf("[diario] %s (%d)\n", e == 200 ? "inviato" : "invio non riuscito", e);
++}
++
++void progressiNetPresto() {
++  if (fase == FERMO && url[0]) prossimo = millis() + 20000;
 +}
 +
 +void progressiNetCede() {
@@ -798,6 +853,7 @@ index 0000000..730d939
 +    progressiDex(pet, corpo + PROG_STATO_LEN + PROG_SQUADRA_LEN);
 +    memcpy(tUrl, url, sizeof(url));
 +    memcpy(tChiave, chiave, sizeof(chiave));
++    tInviate = inviate;
 +    finito = false;
 +    // il TLS da solo usa circa 8 KB di pila
 +    if (xTaskCreatePinnedToCore(invia, "diario", 14336, nullptr, 1, nullptr, 0) != pdPASS)
@@ -849,6 +905,10 @@ index 0000000..730d939
 +    }
 +    strlcpy(url, u.c_str(), sizeof(url));
 +    strlcpy(chiave, k.c_str(), sizeof(chiave));
++    uint16_t t = progressiFotoTotale();
++    inviate = t > 20 ? t - 20 : 0;
++    if (p.begin("diario", false)) p.putUShort("inviate", inviate);
++    p.end();
 +    subito = true;
 +  } else if (a == "OFF") {
 +    Preferences p;
@@ -877,10 +937,10 @@ index 0000000..730d939
 +}
 diff --git a/progressi_net.h b/progressi_net.h
 new file mode 100644
-index 0000000..8b356bd
+index 0000000..f521891
 --- /dev/null
 +++ b/progressi_net.h
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,13 @@
 +#pragma once
 +// Invio dei progressi a un server personale, dal Wi-Fi di casa gia' salvato nel
 +// gioco. Accende il Wi-Fi, manda 649 byte in HTTPS e lo spegne.
@@ -891,6 +951,7 @@ index 0000000..8b356bd
 +#include <Arduino.h>
 +
 +void progressiNetTick(uint32_t ora, bool libero, const char *fw);  // nel loop()
++void progressiNetPresto();                    // c'e' una foto nuova: invia tra poco
 +void progressiNetCede();                      // un'altra parte del gioco vuole la radio
 +bool progressiNetSerial(const String &riga);  // true = era un comando DIARIO
 diff --git a/progressi_radici.h b/progressi_radici.h
