@@ -1,30 +1,32 @@
 diff --git a/TamaPoke.ino b/TamaPoke.ino
-index eed0755..61db9d2 100644
+index eed0755..8beb291 100644
 --- a/TamaPoke.ino
 +++ b/TamaPoke.ino
-@@ -26,6 +26,10 @@
+@@ -26,6 +26,11 @@
  #include "pet.h"
  #include "troca.h"
  #include "troca_radio.h"
 +#ifdef ESP_PLATFORM
 +#include "progressi_ble.h"
 +#include "progressi_net.h"
++#include "progressi_foto.h"
 +#endif
  #include "rede.h"        // leva 85: Wi-Fi da casa so para acertar o relogio
  #include "atualiza.h"    // leva 86: atualizar pelo Wi-Fi (firmware + cartao)
  #include "duelo.h"
-@@ -858,6 +862,10 @@ void loop() {
+@@ -858,6 +863,11 @@ void loop() {
    pet.quizTick(millis());
    battleTick();  // avanza las fases del combate, si hay uno abierto
    trocaLoop();   // a troca entre placas (so faz algo com a tela aberta)
 +#ifdef ESP_PLATFORM
 +  progressiTick(now, !screenOff, FW_VERSION);  // progressi per l'app, via Bluetooth
 +  progressiNetTick(now, !bt.open && !trocaOpen, FW_VERSION);  // e via internet
++  progressiFotoTick(now, gfx->getFramebuffer(), !screenOff);  // le istantanee
 +#endif
    redeLoop(now); // o Wi-Fi: acerta o relogio uma vez por dia (rede_ui.ino)
  
    // O retrato do bicho que esta na tela, trazido AQUI e nao no
-@@ -1194,6 +1202,9 @@ void handleSerial() {
+@@ -1194,6 +1204,9 @@ void handleSerial() {
    if (line.length() == 0) return;
    if (sdSerialCommand(line)) return;
    if (usbMscSerialCommand(line)) return;
@@ -36,10 +38,10 @@ index eed0755..61db9d2 100644
      String q = line.substring(6);
 diff --git a/progressi_ble.cpp b/progressi_ble.cpp
 new file mode 100644
-index 0000000..f8273ae
+index 0000000..8309f05
 --- /dev/null
 +++ b/progressi_ble.cpp
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,289 @@
 +#include "progressi_ble.h"
 +
 +#include <Arduino.h>
@@ -56,6 +58,7 @@ index 0000000..f8273ae
 +#include "atualiza.h"
 +#include "pet.h"
 +#include "progressi_dati.h"
++#include "progressi_foto.h"
 +#include "progressi_net.h"
 +#include "rede.h"
 +#include "rtcbat.h"
@@ -73,9 +76,14 @@ index 0000000..f8273ae
 +static const ble_uuid128_t kStato = UUID_PROG(0x02);
 +static const ble_uuid128_t kSquadra = UUID_PROG(0x03);
 +static const ble_uuid128_t kDex = UUID_PROG(0x04);
++//   elenco foto ...0005, comandi ...0006, foto a pezzi ...0007
++static const ble_uuid128_t kLista = UUID_PROG(0x05);
++static const ble_uuid128_t kComando = UUID_PROG(0x06);
++static const ble_uuid128_t kFoto = UUID_PROG(0x07);
 +static const char *kSvcTesto = "7a3e0001-5b1c-4d62-9f0e-7461706f6b65";
 +
 +static uint8_t sStato[PROG_STATO_LEN], sSquadra[PROG_SQUADRA_LEN], sDex[PROG_DEX_LEN];
++static uint8_t sLista[FOTO_LISTA_LEN];
 +static portMUX_TYPE sMux = portMUX_INITIALIZER_UNLOCKED;
 +static volatile uint32_t sUltimaLettura = 0;
 +static volatile bool sCollegato = false;
@@ -84,18 +92,27 @@ index 0000000..f8273ae
 +static bool sAcceso = false;
 +static uint32_t sFoto = 0, sLiberoDa = 0, sSchermoVisto = 0, sRiprova = 0;
 +
-+static ble_gatt_chr_def sChr[4];
++static ble_gatt_chr_def sChr[7];
++
++// la foto in viaggio: si manda dal loop(), qualche pezzo per giro
++static volatile int32_t sVuole = -1;
++static uint16_t sFotoHandle = 0, sPezzo = 0, sId = 0;
++static uint8_t *sJpg = nullptr;
++static size_t sJpgN = 0, sJpgPos = 0;
++static bool sInvia = false;
++static uint32_t sProgresso = 0;
 +static ble_gatt_svc_def sSvcDef[2];
 +
 +static int leggi(uint16_t, uint16_t, struct ble_gatt_access_ctxt *ctxt, void *arg) {
 +  if (!ctxt || ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) return BLE_ATT_ERR_UNLIKELY;
-+  static uint8_t copia[PROG_DEX_LEN];   // un solo task NimBLE: niente rientranze
++  static uint8_t copia[FOTO_LISTA_LEN];   // un solo task NimBLE: niente rientranze
 +  const uint8_t *da = nullptr;
 +  size_t n = 0;
 +  switch ((int)(intptr_t)arg) {
 +    case 0: da = sStato; n = sizeof(sStato); break;
 +    case 1: da = sSquadra; n = sizeof(sSquadra); break;
 +    case 2: da = sDex; n = sizeof(sDex); break;
++    case 3: da = sLista; n = sizeof(sLista); break;
 +    default: return BLE_ATT_ERR_UNLIKELY;
 +  }
 +  // Una lettura lunga arriva a pezzi: finche' il telefono legge, la foto resta ferma.
@@ -104,6 +121,66 @@ index 0000000..f8273ae
 +  memcpy(copia, da, n);
 +  portEXIT_CRITICAL(&sMux);
 +  return os_mbuf_append(ctxt->om, copia, n) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
++}
++
++static int comando(uint16_t, uint16_t, struct ble_gatt_access_ctxt *ctxt, void *) {
++  if (!ctxt || ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_UNLIKELY;
++  uint8_t b[3];
++  uint16_t n = OS_MBUF_PKTLEN(ctxt->om);
++  if (n < 1 || n > 3 || os_mbuf_copydata(ctxt->om, 0, n, b) != 0) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
++  if (b[0] == 1 && n == 1) progressiFotoChiedi();
++  else if (b[0] == 2 && n == 3) sVuole = b[1] | (b[2] << 8);
++  else return BLE_ATT_ERR_UNLIKELY;
++  return 0;
++}
++
++static void fineFoto() {
++  free(sJpg);
++  sJpg = nullptr;
++  sInvia = false;
++}
++
++// Pezzo 0: id e lunghezza. Dall'1 in poi: i byte del JPEG.
++static void mandaFoto() {
++  if (!sCollegato) { fineFoto(); sVuole = -1; return; }
++  if (sVuole >= 0) {
++    fineFoto();
++    sId = (uint16_t)sVuole;
++    sVuole = -1;
++    sJpg = progressiFotoLeggi(sId, &sJpgN);
++    sJpgPos = 0;
++    sPezzo = 0;
++    sInvia = true;
++    sProgresso = millis();
++  }
++  if (!sInvia) return;
++  if (millis() - sProgresso > 10000) { fineFoto(); return; }
++  static uint8_t p[512];
++  uint16_t conn = sConn;
++  size_t spazio = ble_att_mtu(conn);
++  spazio = spazio > 23 ? spazio - 3 : 20;
++  if (spazio > 500) spazio = 500;
++  for (int k = 0; k < 8 && sInvia; k++) {
++    size_t n;
++    p[0] = (uint8_t)sPezzo;
++    p[1] = (uint8_t)(sPezzo >> 8);
++    if (sPezzo == 0) {
++      uint32_t t = sJpg ? sJpgN : 0;
++      p[2] = (uint8_t)sId; p[3] = (uint8_t)(sId >> 8);
++      for (int i = 0; i < 4; i++) p[4 + i] = (uint8_t)(t >> (8 * i));
++      n = 8;
++    } else {
++      size_t resta = sJpgN - sJpgPos;
++      n = resta < spazio - 2 ? resta : spazio - 2;
++      memcpy(p + 2, sJpg + sJpgPos, n);
++      n += 2;
++    }
++    struct os_mbuf *om = ble_hs_mbuf_from_flat(p, n);
++    if (!om || ble_gatts_notify_custom(conn, sFotoHandle, om) != 0) return;   // coda piena: al prossimo giro
++    sProgresso = millis();
++    if (sPezzo++) sJpgPos += n - 2;
++    if (!sJpg || sJpgPos >= sJpgN) fineFoto();
++  }
 +}
 +
 +class ProgServer : public BLEServerCallbacks {
@@ -168,6 +245,18 @@ index 0000000..f8273ae
 +    sChr[i].arg = (void *)(intptr_t)i;
 +    sChr[i].flags = BLE_GATT_CHR_F_READ;
 +  }
++  sChr[3].uuid = &kLista.u;
++  sChr[3].access_cb = leggi;
++  sChr[3].arg = (void *)(intptr_t)3;
++  sChr[3].flags = BLE_GATT_CHR_F_READ;
++  sChr[4].uuid = &kComando.u;
++  sChr[4].access_cb = comando;
++  sChr[4].flags = BLE_GATT_CHR_F_WRITE;
++  sChr[5].uuid = &kFoto.u;
++  sChr[5].access_cb = leggi;
++  sChr[5].arg = (void *)(intptr_t)9;   // non si legge: arriva con le notifiche
++  sChr[5].flags = BLE_GATT_CHR_F_NOTIFY;
++  sChr[5].val_handle = &sFotoHandle;
 +  sSvcDef[0].type = BLE_GATT_SVC_TYPE_PRIMARY;
 +  sSvcDef[0].uuid = &kSvc.u;
 +  sSvcDef[0].characteristics = sChr;
@@ -207,6 +296,7 @@ index 0000000..f8273ae
 +  sAcceso = false;
 +  sCollegato = false;
 +  sConn = BLE_HS_CONN_HANDLE_NONE;
++  fineFoto();
 +  Serial.println("[progressi] Bluetooth spento");
 +}
 +
@@ -216,6 +306,14 @@ index 0000000..f8273ae
 +  if (wifi) { spegni(); return; }
 +
 +  if (sAcceso) {
++    mandaFoto();
++    if (millis() - sUltimaLettura > 1000 && progressiFotoNuovaLista()) {
++      static uint8_t l[FOTO_LISTA_LEN];
++      progressiFotoLista(l);
++      portENTER_CRITICAL(&sMux);
++      memcpy(sLista, l, sizeof(l));
++      portEXIT_CRITICAL(&sMux);
++    }
 +    if (!sCollegato && ora - sSchermoVisto > 30000) { spegni(); return; }
 +    if (sAnnuncia && !sCollegato) annuncia();
 +    if (ora - sFoto > 5000 && millis() - sUltimaLettura > 3000) {
@@ -235,13 +333,13 @@ index 0000000..f8273ae
 +}
 diff --git a/progressi_ble.h b/progressi_ble.h
 new file mode 100644
-index 0000000..aa6c089
+index 0000000..becee4d
 --- /dev/null
 +++ b/progressi_ble.h
 @@ -0,0 +1,11 @@
 +#pragma once
-+// Invio dei progressi al telefono, via Bluetooth LE. SOLO LETTURA: non esiste
-+// nessuna caratteristica scrivibile, quindi l'app non puo' cambiare la partita.
++// Invio dei progressi al telefono, via Bluetooth LE. L'app non puo' cambiare la
++// partita: gli unici comandi sono "scatta un'istantanea" e "mandami la foto N".
 +//
 +// Acceso solo con lo schermo acceso (o un telefono collegato) e solo quando il
 +// Wi-Fi e' libero: ora, aggiornamenti e scambi hanno sempre la precedenza.
@@ -368,12 +466,189 @@ index 0000000..6b2cfae
 +void progressiStato(const Pet &p, uint32_t epoch, const char *fw, uint8_t out[PROG_STATO_LEN]);
 +void progressiSquadra(const Pet &p, uint8_t out[PROG_SQUADRA_LEN]);
 +void progressiDex(const Pet &p, uint8_t out[PROG_DEX_LEN]);
+diff --git a/progressi_foto.cpp b/progressi_foto.cpp
+new file mode 100644
+index 0000000..0ed09f8
+--- /dev/null
++++ b/progressi_foto.cpp
+@@ -0,0 +1,150 @@
++#include "progressi_foto.h"
++
++#include <Arduino.h>
++#include <SD_MMC.h>
++#include <esp_heap_caps.h>
++#include <img_converters.h>
++
++#include "pet.h"
++#include "pin_config.h"
++#include "rtcbat.h"
++#include "sdmon.h"
++#include "usbdisco.h"
++
++extern Pet pet;
++
++#define FOTO_MAX 3000
++#define INDICE "/diario/indice.bin"
++
++struct Voce { uint16_t specie, livello; uint32_t quando; };   // 8 byte; id = posizione
++static_assert(sizeof(Voce) == 8, "voce dell'indice");
++
++static uint8_t visto[DEX_REG_BYTES];
++static bool base = false, cambiata = true;
++static volatile bool chiesta = false;
++static int16_t nuova = 0;
++static uint32_t nuovaDa = 0, ultima = 0;
++
++static bool sd() { return sdReady && !usbMscPrestada(); }
++
++static uint16_t totale() {
++  File f = SD_MMC.open(INDICE, FILE_READ);
++  if (!f) return 0;
++  uint32_t n = f.size() / sizeof(Voce);
++  f.close();
++  return n > FOTO_MAX ? FOTO_MAX : (uint16_t)n;
++}
++
++static void percorso(char *p, size_t n, uint16_t id) { snprintf(p, n, "/diario/%05u.jpg", id); }
++
++static bool scatta(const uint16_t *fb, int16_t specie) {
++  if (!SD_MMC.exists("/diario") && !SD_MMC.mkdir("/diario")) return false;
++  uint16_t id = totale();
++  if (id >= FOTO_MAX) return false;
++  const size_t px = (size_t)LCD_WIDTH * LCD_HEIGHT;
++  uint8_t *rgb = (uint8_t *)heap_caps_malloc(px * 3, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++  if (!rgb) return false;
++  // RGB888 (in memoria B, G, R): l'ordine dei byte del 565 cambia con la libreria
++  for (size_t i = 0; i < px; i++) {
++    uint16_t c = fb[i];
++    uint8_t r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
++    rgb[i * 3] = (uint8_t)(b << 3 | b >> 2);
++    rgb[i * 3 + 1] = (uint8_t)(g << 2 | g >> 4);
++    rgb[i * 3 + 2] = (uint8_t)(r << 3 | r >> 2);
++  }
++  uint8_t *jpg = nullptr;
++  size_t n = 0;
++  bool ok = fmt2jpg(rgb, px * 3, LCD_WIDTH, LCD_HEIGHT, PIXFORMAT_RGB888, 82, &jpg, &n);
++  free(rgb);
++  if (!ok) return false;
++  char p[32];
++  percorso(p, sizeof(p), id);
++  File f = SD_MMC.open(p, FILE_WRITE);
++  ok = f && f.write(jpg, n) == n;
++  if (f) f.close();
++  free(jpg);
++  if (!ok) return false;
++  // l'indice per ultimo: se manca la corrente prima, la foto si riscrive e basta
++  Voce v = { (uint16_t)(specie > 0 ? specie : 0), pet.isEgg() ? (uint16_t)0 : pet.level(), rtcEpoch() };
++  f = SD_MMC.open(INDICE, FILE_APPEND);
++  ok = f && f.write((const uint8_t *)&v, sizeof(v)) == sizeof(v);
++  if (f) f.close();
++  Serial.printf("[foto] %u: %u byte\n", id, (unsigned)n);
++  return ok;
++}
++
++void progressiFotoChiedi() { chiesta = true; }
++
++void progressiFotoTick(uint32_t ora, const uint16_t *schermo, bool acceso) {
++  if (!base) {   // quello che c'era gia' all'accensione non e' una novita'
++    memcpy(visto, pet.dexReg, sizeof(visto));
++    base = true;
++    return;
++  }
++  if (memcmp(visto, pet.dexReg, sizeof(visto)) != 0) {
++    int16_t prima = 0, quante = 0;
++    for (int16_t d = 1; d <= DEX_COUNT; d++) {
++      uint8_t m = 1 << ((d - 1) & 7);
++      if ((pet.dexReg[(d - 1) >> 3] & m) && !(visto[(d - 1) >> 3] & m)) {
++        if (!prima) prima = d;
++        quante++;
++      }
++    }
++    memcpy(visto, pet.dexReg, sizeof(visto));
++    // tante insieme = salvataggio ripristinato o comando di prova, non un ricordo
++    if (quante >= 1 && quante <= 3) { nuova = prima; nuovaDa = ora; }
++  }
++  if (!schermo || !acceso) return;   // a schermo spento aspetta che si riaccenda
++  int16_t specie = 0;
++  if (nuova && ora - nuovaDa > 2500) specie = nuova;   // il tempo di vederlo comparire
++  else if (chiesta && ora - ultima > 2000) specie = pet.isEgg() ? 0 : pet.speciesId;
++  else return;
++  if (specie == nuova) nuova = 0;
++  chiesta = false;
++  ultima = ora;
++  if (!sd() || !scatta(schermo, specie)) Serial.println("[foto] non riuscita");
++  cambiata = true;
++}
++
++bool progressiFotoNuovaLista() {
++  bool c = cambiata;
++  cambiata = false;
++  return c;
++}
++
++void progressiFotoLista(uint8_t o[FOTO_LISTA_LEN]) {
++  memset(o, 0, FOTO_LISTA_LEN);
++  if (!sd()) return;
++  uint16_t t = totale(), n = t < FOTO_LISTA_MAX ? t : FOTO_LISTA_MAX, da = t - n;
++  o[0] = (uint8_t)t;
++  o[1] = (uint8_t)(t >> 8);
++  if (!n) return;
++  File f = SD_MMC.open(INDICE, FILE_READ);
++  if (!f) return;
++  f.seek((uint32_t)da * sizeof(Voce));
++  uint8_t k = 0;
++  for (; k < n; k++) {
++    uint8_t *v = o + 4 + k * 10;
++    uint16_t id = da + k;
++    if (f.read(v + 2, sizeof(Voce)) != (int)sizeof(Voce)) break;
++    v[0] = (uint8_t)id;
++    v[1] = (uint8_t)(id >> 8);
++  }
++  f.close();
++  o[2] = k;
++}
++
++uint8_t *progressiFotoLeggi(uint16_t id, size_t *n) {
++  *n = 0;
++  if (!sd()) return nullptr;
++  char p[32];
++  percorso(p, sizeof(p), id);
++  File f = SD_MMC.open(p, FILE_READ);
++  if (!f) return nullptr;
++  size_t t = f.size();
++  uint8_t *b = t && t < 400000 ? (uint8_t *)heap_caps_malloc(t, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : nullptr;
++  if (b && f.read(b, t) == (int)t) *n = t;
++  else { free(b); b = nullptr; }
++  f.close();
++  return b;
++}
+diff --git a/progressi_foto.h b/progressi_foto.h
+new file mode 100644
+index 0000000..cd5f756
+--- /dev/null
++++ b/progressi_foto.h
+@@ -0,0 +1,15 @@
++#pragma once
++// Istantanee dello schermo: una da sola quando si registra una specie nuova, o
++// a richiesta dall'app. Restano sulla scheda SD in /diario e vanno al telefono
++// solo via Bluetooth; non passano mai da internet.
++#include <stdint.h>
++#include <stddef.h>
++
++#define FOTO_LISTA_MAX 48
++#define FOTO_LISTA_LEN (4 + FOTO_LISTA_MAX * 10)
++
++void progressiFotoTick(uint32_t ora, const uint16_t *schermo, bool acceso);  // nel loop()
++void progressiFotoChiedi();                       // "scatta adesso"
++void progressiFotoLista(uint8_t out[FOTO_LISTA_LEN]);  // u16 totale, u8 n, 0, n x voce
++bool progressiFotoNuovaLista();                   // true una volta, se e' cambiata
++uint8_t *progressiFotoLeggi(uint16_t id, size_t *n);   // da liberare con free()
 diff --git a/progressi_net.cpp b/progressi_net.cpp
 new file mode 100644
-index 0000000..9b155eb
+index 0000000..730d939
 --- /dev/null
 +++ b/progressi_net.cpp
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,226 @@
 +#include "progressi_net.h"
 +
 +#include <HTTPClient.h>
@@ -387,6 +662,7 @@ index 0000000..9b155eb
 +#include "pet.h"
 +#include "progressi_ble.h"
 +#include "progressi_dati.h"
++#include "progressi_foto.h"
 +#include "progressi_radici.h"
 +#include "rede.h"
 +#include "rtcbat.h"
@@ -581,6 +857,8 @@ index 0000000..9b155eb
 +    url[0] = chiave[0] = 0;
 +  } else if (a == "ORA") {
 +    subito = true;
++  } else if (a == "FOTO") {
++    progressiFotoChiedi();
 +  }
 +  // "lettura" e' lo SHA-256 della chiave: con quello si legge ma non si scrive
 +  char r[65] = "-";
