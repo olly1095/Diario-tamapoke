@@ -24,7 +24,7 @@ index eed0755..22b392b 100644
    // O retrato do bicho que esta na tela, trazido AQUI e nao no
 diff --git a/progressi_ble.cpp b/progressi_ble.cpp
 new file mode 100644
-index 0000000..c29b77b
+index 0000000..8ce5109
 --- /dev/null
 +++ b/progressi_ble.cpp
 @@ -0,0 +1,183 @@
@@ -93,7 +93,7 @@ index 0000000..c29b77b
 +  return os_mbuf_append(ctxt->om, copia, n) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 +}
 +
-+class Server : public BLEServerCallbacks {
++class ProgServer : public BLEServerCallbacks {
 +  void onConnect(BLEServer *, ble_gap_conn_desc *d) override {
 +    if (d) sConn = d->conn_handle;
 +    sCollegato = true;
@@ -104,7 +104,7 @@ index 0000000..c29b77b
 +    sAnnuncia = true;
 +  }
 +};
-+static Server sServer;
++static ProgServer sServer;
 +
 +static void annuncia() {
 +  BLEAdvertising *a = BLEDevice::getAdvertising();
