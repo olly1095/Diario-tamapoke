@@ -36,7 +36,7 @@ Dalla 1.67.6 il TamaPoke cerca le versioni nuove su questo sito (`installa/ota/o
 
 ## Come funziona
 
-- Il Bluetooth si accende circa 8 secondi dopo lo schermo e si spegne 30 secondi dopo che lo schermo si è spento, se nessun telefono è collegato. Il Wi-Fi ha sempre la precedenza.
+- Il Bluetooth si accende solo con la schermata Impostazioni del gioco aperta, o finché un telefono è collegato: sempre acceso toglieva al gioco la memoria per leggere gli sprite dalla SD. Il Wi-Fi ha sempre la precedenza.
 - Non c'è un codice di accoppiamento: chi è vicino e conosce il servizio può leggere i dati di gioco, soprannomi compresi.
 - Il diario resta sul telefono. Esportalo ogni tanto dalla scheda Diario.
 

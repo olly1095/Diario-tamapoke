@@ -64,7 +64,7 @@ async function abbina(){
       if(st===0&&i>1)break;
     }
     avvisa('Nessuna conferma sul TamaPoke. Riprova e tocca SI entro 30 secondi.');
-  }catch{avvisa('Abbinamento non riuscito. Tieni acceso lo schermo del TamaPoke, avvicina il telefono e riprova.')}
+  }catch{avvisa('Abbinamento non riuscito. Sul TamaPoke apri Impostazioni e lasciale aperte, avvicina il telefono e riprova.')}
 }
 async function scollegaTel(){
   if(!confirm('Togliere il telecomando? Smetteranno di funzionare anche gli altri telefoni abbinati.'))return;
@@ -74,7 +74,7 @@ async function scollegaTel(){
 }
 function pComandi(){
   const f=db.foto,p=f.p;let h='<button class="secondario torna" data-a="torna">Torna a Oggi</button>';
-  if(!rete?.c&&!esempio)return h+`<h2>Comandalo da dove vuoi</h2><p>Dai da mangiare, fai il bagno, usa gli strumenti e avvia le avventure anche fuori casa.</p><div class="foglio passi"><ol><li>Aggiorna il TamaPoke alla versione 1.67.12.</li><li>Accendi il suo schermo e resta vicino.</li><li>Tocca Abbina, poi SI sul TamaPoke.</li></ol></div><div class="gruppo"><button class="primario" data-a="abbina">Abbina</button></div><p class="quieto" style="margin-top:14px">Serve una volta sola. Il telefono abbinato può giocare al posto tuo, ma non può liberare, scambiare o cancellare Pokémon.</p>`;
+  if(!rete?.c&&!esempio)return h+`<h2>Comandalo da dove vuoi</h2><p>Dai da mangiare, fai il bagno, usa gli strumenti e avvia le avventure anche fuori casa.</p><div class="foglio passi"><ol><li>Aggiorna il TamaPoke alla versione 1.67.12.</li><li>Sul gioco apri Impostazioni (la schermata dell’ora) e resta vicino.</li><li>Tocca Abbina, poi SI sul TamaPoke.</li></ol></div><div class="gruppo"><button class="primario" data-a="abbina">Abbina</button></div><p class="quieto" style="margin-top:14px">Serve una volta sola. Il telefono abbinato può giocare al posto tuo, ma non può liberare, scambiare o cancellare Pokémon.</p>`;
   const ok=esempio||inAscolto(),via=!!viaggio(),dorme=p.dorme,visto=tel?.visto?Math.max(0,Math.round((tel.ora-tel.visto)/60000)):0;
   if(inLotta())return h+pLotta(lotta());
   h+=`<div class="linea-tel ${ok?'viva-si':''}"><i></i><span><b>${ok?'In ascolto':telErr?'Non collegato':tel?'In pausa':'Mi collego…'}</b><small>${ok?'I comandi arrivano in pochi secondi':telErr?esc(telErr):tel?`Ultimo contatto ${visto<1?'poco fa':visto<120?visto+' min fa':giorno(tel.visto)}. Se è in carica e nessuno lo tocca si collega ogni 5 minuti circa, a batteria ogni 15. Tieni aperta questa pagina: quando si collega resta in ascolto.`:''}</small></span></div>`;

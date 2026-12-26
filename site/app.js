@@ -51,7 +51,7 @@ function aggiornaStato(){
 }
 
 // ---------- Bluetooth
-const VERSIONE='22';
+const VERSIONE='23';
 let passi=[];
 const passo=t=>{passi.push(new Date().toLocaleTimeString('it-IT')+' '+t);passi=passi.slice(-12);const d=$('#passi');if(d)d.textContent=passi.join('\n')};
 const entro=(p,ms,t)=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(Error('tempo scaduto: '+t)),ms))]);
@@ -77,19 +77,21 @@ async function collega(){
       chrs=c;canali=null;chOgg=await s.getCharacteristic(SVC.replace('0001-','0008-')).catch(()=>null);chVia=await s.getCharacteristic(SVC.replace('0001-','0009-')).catch(()=>null);
       try{const f=[];for(const u of CHF)f.push(await s.getCharacteristic(u));await f[2].startNotifications();canali=f}catch{}   // firmware senza istantanee
       clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)leggi().then(prendiRicordi).catch(()=>{})},30000);
+      // il Bluetooth toglie memoria al gioco: dopo tre minuti si lascia andare
+      const mio=disp;clearTimeout(collega.fine);collega.fine=setTimeout(()=>{try{mio.gatt.disconnect()}catch{}},180000);
     }
     await entro(leggi(),20000,'lettura');passo('Dati letti');prendiRicordi();
   }catch(e){
     passo('Errore: '+e.name+', '+e.message);
     if(e.name==='NotFoundError'||e.name==='SecurityError'||e.name==='NotAllowedError'||e.name==='NotSupportedError'){
       disp=null;const m=e.message||'';
-      avvisa(/cancel/i.test(m)?'Nessun dispositivo scelto. Se TamaPoke non era nell\u2019elenco, accendi il suo schermo, aspetta una decina di secondi e riprova.'
+      avvisa(/cancel/i.test(m)?'Nessun dispositivo scelto. Se TamaPoke non era nell\u2019elenco, apri Impostazioni sul gioco (la schermata dell\u2019ora), lasciala aperta qualche secondo e riprova.'
         :/adapter|not available|turned off/i.test(m)?'Chrome non riesce a usare il Bluetooth del telefono. Se è già acceso, di solito manca un permesso: Impostazioni > App > Chrome > Autorizzazioni > Dispositivi vicini > Consenti. Poi chiudi del tutto Chrome e riaprilo.'
         :/permission|denied|scan|location/i.test(m)?'Android non permette a Chrome di cercare dispositivi. Vai in Impostazioni > App > Chrome > Autorizzazioni, consenti Dispositivi vicini e Posizione, poi riprova.'
         :'Chrome ha bloccato il Bluetooth. Dettagli: '+(m||e.name));
     }
     else{try{disp?.gatt.disconnect()}catch{}disp=null;chrs=null;
-      avvisa(/firmware|incompleti/.test(e.message)?e.message:'Collegamento non riuscito. Accendi lo schermo del TamaPoke, aspetta una decina di secondi, avvicina il telefono e riprova. Se continua, apri la diagnosi nel Diario.')}
+      avvisa(/firmware|incompleti/.test(e.message)?e.message:'Collegamento non riuscito. Sul TamaPoke apri Impostazioni (la schermata dell\u2019ora), lasciala aperta, avvicina il telefono e riprova. Se continua, apri la diagnosi nel Diario.')}
   }finally{b.disabled=false;aggiornaStato()}
 }
 // ---------- istantanee
@@ -191,7 +193,7 @@ const etichette=sp=>TIPI[sp-1].filter(Boolean).map(t=>`<span class="tipo" style=
 function vuotoHtml(){
   const mazzo=`<div class="mazzo" aria-hidden="true">${[133,25,7].map(n=>figurina(n,{tag:'span',shiny:n===7})).join('')}</div>`;
   if(rete)return `<section class="vuoto">${mazzo}<h2>L’album è pronto</h2><p>Le figurine compariranno dopo il primo invio del TamaPoke. Tienilo acceso, vicino al Wi-Fi e fuori dalle lotte.</p><div class="gruppo"><button class="primario" data-a="scarica">Controlla adesso</button><button class="secondario" data-a="collega">Leggi via Bluetooth</button></div></section>`;
-  return `<section class="vuoto">${mazzo}<h2>Inizia il tuo album</h2><ol><li>Accendi lo schermo del TamaPoke e aspetta una decina di secondi.</li><li>Tieni acceso il Bluetooth del telefono.</li><li>Tocca Collega e scegli TamaPoke.</li></ol><div class="gruppo"><button class="primario" data-a="collega">Collega</button><button class="secondario" data-a="esempio">Prova con dati di esempio</button></div><p class="quieto" style="margin-top:20px">Serve il firmware del Diario. <a href="installa/">Installalo dal computer</a><br>Vuoi vedere i progressi anche fuori casa? <a href="internet/">Configura internet</a></p></section>`;
+  return `<section class="vuoto">${mazzo}<h2>Inizia il tuo album</h2><ol><li>Sul TamaPoke apri Impostazioni (la schermata dell’ora) e lasciala aperta.</li><li>Tieni acceso il Bluetooth del telefono.</li><li>Tocca Collega e scegli TamaPoke.</li></ol><div class="gruppo"><button class="primario" data-a="collega">Collega</button><button class="secondario" data-a="esempio">Prova con dati di esempio</button></div><p class="quieto" style="margin-top:20px">Serve il firmware del Diario. <a href="installa/">Installalo dal computer</a><br>Vuoi vedere i progressi anche fuori casa? <a href="internet/">Configura internet</a></p></section>`;
 }
 function eta(min){const g=Math.floor(min/1440),h=Math.floor(min%1440/60);return g?`${g} g ${h} h`:h?`${h} h`:`${min} min`}
 const riga=(a,b)=>`<div class="riga"><span>${a}</span><span>${b}</span></div>`;
