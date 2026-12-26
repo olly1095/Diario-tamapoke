@@ -1,5 +1,5 @@
 diff --git a/TamaPoke.ino b/TamaPoke.ino
-index eed0755..a508551 100644
+index eed0755..36f0abd 100644
 --- a/TamaPoke.ino
 +++ b/TamaPoke.ino
 @@ -26,6 +26,11 @@
@@ -19,24 +19,25 @@ index eed0755..a508551 100644
  // Version del firmware. Subir este numero en cada release (y manifest.json para
  // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
 -#define FW_VERSION "1.67"
-+#define FW_VERSION "1.67.11"
++#define FW_VERSION "1.67.12"
  
  // RGB de 8 bits al 565 del panel. Arriba del todo porque una macro es
  // texto: usada antes de esta linea, el compilador no la conoce.
-@@ -858,6 +863,12 @@ void loop() {
+@@ -858,6 +863,13 @@ void loop() {
    pet.quizTick(millis());
    battleTick();  // avanza las fases del combate, si hay uno abierto
    trocaLoop();   // a troca entre placas (so faz algo com a tela aberta)
 +#ifdef ESP_PLATFORM
 +  progressiTick(now, !screenOff, FW_VERSION);  // progressi per l'app, via Bluetooth
 +  progressiNetTick(now, !bt.open && !trocaOpen, FW_VERSION);  // e via internet
++  telecomandoTick();  // i comandi arrivati dall'app
 +  progressiFotoTick(now, gfx->getFramebuffer(), !screenOff, bt.open,
 +                     galleryOpen ? galleryDetail : 0);  // le istantanee
 +#endif
    redeLoop(now); // o Wi-Fi: acerta o relogio uma vez por dia (rede_ui.ino)
  
    // O retrato do bicho que esta na tela, trazido AQUI e nao no
-@@ -1194,6 +1205,9 @@ void handleSerial() {
+@@ -1194,6 +1206,9 @@ void handleSerial() {
    if (line.length() == 0) return;
    if (sdSerialCommand(line)) return;
    if (usbMscSerialCommand(line)) return;
@@ -46,6 +47,32 @@ index eed0755..a508551 100644
  
    if (line.startsWith("GESTOS")) {
      String q = line.substring(6);
+@@ -2320,6 +2335,9 @@ void handleTouch() {
+   if (Wire.endTransmission() != 0) return;  // no responde: se reintenta en 20 ms
+   int16_t x, y;
+   bool pressed = touch.getPoint(&x, &y, 1) > 0;
++#ifdef ESP_PLATFORM
++  if (pressed) progressiNetDito();   // chi gioca qui ha la precedenza sul telecomando
++#endif
+ 
+   // gimnasio: cada toque cuenta al instante, sin esperar a soltar. El reloj
+   // corre y hacer pasar el golpe por el detector de gestos le metia un
+@@ -2504,6 +2522,7 @@ void onSwipe(int dir) {
+ }
+ 
+ void onTap(int16_t x, int16_t y) {
++  if (telecomandoTocco(x, y)) return;
+   // Serial.printf("TOUCH %d %d\n", x, y);  // diagnostico (silenciado: satura el log)
+   if (introOpen) {              // la intro se come todo hasta que termina
+     introTap(x, y);
+@@ -3643,6 +3662,7 @@ static void renderApagar() {
+ }
+ 
+ void render() {
++  if (telecomandoDisegna()) return;
+   if (apagarUntil) {            // aguantaste el PWR: guardar o apagar
+     if (!timeLeft(apagarUntil)) {
+       apagarUntil = 0;
 diff --git a/atualiza.cpp b/atualiza.cpp
 index 17f3fbd..1f24f54 100644
 --- a/atualiza.cpp
@@ -161,12 +188,33 @@ index 2ba0adf..1d244aa 100644
  AtuRes atuUltimoResultado();          // da ultima instalacao (para a tela)
  void atuZeraResultado();
  bool atuInstalada();                  // instalou: falta reiniciar
+diff --git a/aventura.ino b/aventura.ino
+index 74b02e6..f20dda0 100644
+--- a/aventura.ino
++++ b/aventura.ino
+@@ -345,6 +345,16 @@ static void avSolta() {
+   avEuPronto = false;
+ }
+ 
++// Il ritorno chiesto dall'app: la stessa strada del tasto, col riepilogo a schermo.
++void aventuraRichiama() {
++  pet.aventuraFim(rtcEpoch(), avRes);
++  if (avOpen) avSolta();
++  bt.b.weather = WE_NONE;
++  avOpen = true;
++  avFase = 1;
++  avPagina = 0;
++}
++
+ // true se o toque era da aventura (o resto do jogo nao o ve).
+ bool aventuraTap(int16_t x, int16_t y) {
+   if (avFase == 0) {
 diff --git a/progressi_ble.cpp b/progressi_ble.cpp
 new file mode 100644
-index 0000000..628760b
+index 0000000..4dca910
 --- /dev/null
 +++ b/progressi_ble.cpp
-@@ -0,0 +1,321 @@
+@@ -0,0 +1,355 @@
 +#include "progressi_ble.h"
 +
 +#include <Arduino.h>
@@ -207,6 +255,7 @@ index 0000000..628760b
 +static const ble_uuid128_t kFoto = UUID_PROG(0x07);
 +static const ble_uuid128_t kOggetti = UUID_PROG(0x08);
 +static const ble_uuid128_t kViaggi = UUID_PROG(0x09);
++static const ble_uuid128_t kAbbina = UUID_PROG(0x0a);
 +static const char *kSvcTesto = "7a3e0001-5b1c-4d62-9f0e-7461706f6b65";
 +
 +static uint8_t sStato[PROG_STATO_LEN], sSquadra[PROG_SQUADRA_LEN], sDex[PROG_DEX_LEN];
@@ -222,7 +271,27 @@ index 0000000..628760b
 +static bool sAcceso = false;
 +static uint32_t sFoto = 0, sLiberoDa = 0, sSchermoVisto = 0, sRiprova = 0;
 +
-+static ble_gatt_chr_def sChr[9];
++static ble_gatt_chr_def sChr[10];
++
++// Abbinamento: 0 niente, 1 domanda a schermo, 2 si' (la chiave si legge per 60 s), 3 no
++static volatile uint8_t sAbbina = 0;
++static volatile uint32_t sAbbinaDa = 0;
++static uint8_t sAbbinaDati[65];
++
++static uint8_t abbinaStato() {
++  uint32_t da = millis() - sAbbinaDa;
++  if ((sAbbina == 1 && da > 30000) || (sAbbina >= 2 && da > 60000)) sAbbina = 0;
++  return sAbbina;
++}
++bool progressiAbbinaChiede() { return sAbbina && abbinaStato() == 1; }
++void progressiAbbinaRisposta(bool si) {
++  if (abbinaStato() != 1) return;
++  const char *k = si ? progressiTelChiave(true) : "";
++  if (strlen(k) == 64) memcpy(sAbbinaDati + 1, k, 64);
++  else si = false;
++  sAbbinaDa = millis();
++  sAbbina = si ? 2 : 3;
++}
 +
 +// la foto in viaggio: si manda dal loop(), qualche pezzo per giro
 +static volatile int32_t sVuole = -1;
@@ -245,6 +314,13 @@ index 0000000..628760b
 +    case 3: da = sLista; n = sizeof(sLista); break;
 +    case 4: da = sOgg; n = sizeof(sOgg); break;
 +    case 5: da = sViaggi; n = sizeof(sViaggi); break;
++    case 6: {   // la chiave esce solo dopo il si' sullo schermo
++      uint8_t s = abbinaStato();
++      sAbbinaDati[0] = s;
++      da = sAbbinaDati;
++      n = s == 2 ? 65 : 1;
++      break;
++    }
 +    default: return BLE_ATT_ERR_UNLIKELY;
 +  }
 +  // Una lettura lunga arriva a pezzi: finche' il telefono legge, la foto resta ferma.
@@ -261,6 +337,7 @@ index 0000000..628760b
 +  uint16_t n = OS_MBUF_PKTLEN(ctxt->om);
 +  if (n < 1 || n > 3 || os_mbuf_copydata(ctxt->om, 0, n, b) != 0) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
 +  if (b[0] == 1 && n == 1) progressiFotoChiedi();
++  else if (b[0] == 3 && n == 1) { sAbbinaDa = millis(); sAbbina = 1; }
 +  else if (b[0] == 2 && n == 3) sVuole = b[1] | (b[2] << 8);
 +  else return BLE_ATT_ERR_UNLIKELY;
 +  return 0;
@@ -322,6 +399,7 @@ index 0000000..628760b
 +  }
 +  void onDisconnect(BLEServer *) override {
 +    sConn = BLE_HS_CONN_HANDLE_NONE;
++    sAbbina = 0;
 +    sCollegato = false;
 +    sAnnuncia = true;
 +  }
@@ -406,6 +484,10 @@ index 0000000..628760b
 +  sChr[7].access_cb = leggi;
 +  sChr[7].arg = (void *)(intptr_t)5;
 +  sChr[7].flags = BLE_GATT_CHR_F_READ;
++  sChr[8].uuid = &kAbbina.u;
++  sChr[8].access_cb = leggi;
++  sChr[8].arg = (void *)(intptr_t)6;
++  sChr[8].flags = BLE_GATT_CHR_F_READ;
 +  sSvcDef[0].type = BLE_GATT_SVC_TYPE_PRIMARY;
 +  sSvcDef[0].uuid = &kSvc.u;
 +  sSvcDef[0].characteristics = sChr;
@@ -490,13 +572,14 @@ index 0000000..628760b
 +}
 diff --git a/progressi_ble.h b/progressi_ble.h
 new file mode 100644
-index 0000000..2481bec
+index 0000000..5b321df
 --- /dev/null
 +++ b/progressi_ble.h
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,19 @@
 +#pragma once
-+// Invio dei progressi al telefono, via Bluetooth LE. L'app non puo' cambiare la
-+// partita: gli unici comandi sono "scatta un'istantanea" e "mandami la foto N".
++// Invio dei progressi al telefono, via Bluetooth LE. Da qui l'app non
++// puo' cambiare la partita: chiede un'istantanea, una foto o l'abbinamento del
++// telecomando, che va confermato col dito sullo schermo.
 +//
 +// Acceso solo con lo schermo acceso (o un telefono collegato) e solo quando il
 +// Wi-Fi e' libero: ora, aggiornamenti e scambi hanno sempre la precedenza.
@@ -509,6 +592,8 @@ index 0000000..2481bec
 +void progressiBleDiagnosi(uint8_t *stato);
 +bool progressiCollegato();   // un telefono sta usando il Bluetooth
 +void progressiTick(uint32_t ora, bool schermoAcceso, const char *fw);  // nel loop()
++bool progressiAbbinaChiede();            // c'e' la domanda a schermo
++void progressiAbbinaRisposta(bool si);
 +void progressiLibera();   // spegne subito: da chiamare PRIMA di accendere il Wi-Fi
 diff --git a/progressi_dati.cpp b/progressi_dati.cpp
 new file mode 100644
@@ -879,10 +964,10 @@ index 0000000..7f51ed9
 +uint8_t *progressiFotoLeggi(uint16_t id, size_t *n);   // da liberare con free()
 diff --git a/progressi_net.cpp b/progressi_net.cpp
 new file mode 100644
-index 0000000..fef50a7
+index 0000000..94328e9
 --- /dev/null
 +++ b/progressi_net.cpp
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,545 @@
 +#include "progressi_net.h"
 +
 +#include <HTTPClient.h>
@@ -890,6 +975,7 @@ index 0000000..fef50a7
 +#include <Preferences.h>
 +#include <WiFi.h>
 +#include <esp_heap_caps.h>
++#include <esp_random.h>
 +#include <mbedtls/platform.h>
 +
 +#include "atualiza.h"
@@ -913,7 +999,24 @@ index 0000000..fef50a7
 +#define RIPROVA_MS (10UL * 60000)
 +#define PRIMO_MS 90000UL   // all'avvio la precedenza va all'ora
 +
-+enum Fase : uint8_t { FERMO, CONNETTE, INVIA };
++enum Fase : uint8_t { FERMO, CONNETTE, INVIA, ASCOLTA };
++
++// ---- telecomando. L'ascolto tiene acceso il Wi-Fi, quindi spegne il Bluetooth: si fa
++// col cavo e se nessuno tocca lo schermo. A batteria, solo una ventina di secondi dopo
++// ogni invio.
++#define VICINO_MS 120000UL
++#define ASCOLTO_BAT_MS 20000UL
++#define TEL_BAT_MS (15UL * 60000)
++struct TelCmd { uint32_t id; uint16_t arg; uint8_t tipo; };
++static char tel[65] = "", telHash[65] = "";
++static portMUX_TYPE telMux = portMUX_INITIALIZER_UNLOCKED;
++static TelCmd coda[4];
++static volatile uint8_t nCoda = 0;
++static struct { uint32_t id; uint8_t r; } fatti[6];
++static volatile uint8_t nFatti = 0;
++static uint32_t ultimoCmd = 0;              // non si esegue due volte, neanche dopo un riavvio
++static volatile bool basta = false, dalVivo = false, vivoNuovo = false, telUsb = false;
++static uint32_t dito = 0, ascoltaDa = 0, vivoDa = 0;
 +static Fase fase = FERMO;
 +static bool caricato = false, subito = false;
 +static volatile bool ceduto = false;
@@ -928,6 +1031,7 @@ index 0000000..fef50a7
 +static uint16_t inviate = 0;
 +static volatile uint16_t tInviate = 0;
 +static uint8_t corpo[PROG_STATO_LEN + PROG_SQUADRA_LEN + PROG_DEX_LEN + PROG_OGG_LEN + PROG_VIAGGI_LEN];
++static uint8_t vivo[sizeof(corpo)];
 +
 +// Gli aggiornamenti passano dallo stesso server dei progressi: da questa scheda si
 +// raggiunge di sicuro. Senza server configurato restano le pagine del sito.
@@ -938,6 +1042,15 @@ index 0000000..fef50a7
 +  atuDefineServidor(s);
 +}
 +
++static void impronta(const char *k, char out[65]) {
++  Sha256 s;
++  uint8_t d[32];
++  s.inicia();
++  s.soma((const uint8_t *)k, 64);
++  s.fim(d);
++  sha256Hex(d, out);
++}
++
 +static void carica() {
 +  if (caricato) return;
 +  caricato = true;
@@ -946,6 +1059,10 @@ index 0000000..fef50a7
 +  if (p.isKey("url")) p.getString("url", url, sizeof(url));
 +  if (p.isKey("k")) p.getString("k", chiave, sizeof(chiave));
 +  inviate = p.getUShort("inviate", 0);
++  if (p.isKey("tel")) p.getString("tel", tel, sizeof(tel));
++  ultimoCmd = p.getUInt("cmd", 0);
++  if (strlen(tel) == 64) impronta(tel, telHash);
++  else tel[0] = 0;
 +  p.end();
 +  if (strlen(chiave) != 64) url[0] = 0;
 +  serverAggiornamenti();
@@ -1046,12 +1163,187 @@ index 0000000..fef50a7
 +  vTaskDelete(nullptr);
 +}
 +
++// ---- l'ascolto: domande brevi sulla stessa connessione. Il server risponde
++// "1 <vivo>" e poi una riga "id tipo arg" per comando; gli esiti tornano al giro dopo.
++static void leggiComandi(const String &r) {
++  int riga = r.indexOf('\n');
++  dalVivo = r.startsWith("1 1");
++  while (riga >= 0 && riga + 1 < (int)r.length()) {
++    unsigned long id;
++    unsigned tipo, arg;
++    if (sscanf(r.c_str() + riga + 1, "%lu %u %u", &id, &tipo, &arg) == 3 && id > ultimoCmd) {
++      portENTER_CRITICAL(&telMux);
++      bool gia = false;
++      for (int i = 0; i < nCoda; i++) gia |= coda[i].id == id;
++      if (!gia && nCoda < 4) {
++        uint8_t n = nCoda;
++        coda[n].id = id; coda[n].tipo = (uint8_t)tipo; coda[n].arg = (uint16_t)arg;
++        nCoda = n + 1;
++      }
++      portEXIT_CRITICAL(&telMux);
++    }
++    riga = r.indexOf('\n', riga + 1);
++  }
++}
++
++static void ascolta(void *) {
++  {
++    char dove[140];
++    snprintf(dove, sizeof(dove), "%.*s/scheda", (int)(strlen(tUrl) - 5), tUrl);
++    NetworkClientSecure cli;
++    cli.setHandshakeTimeout(20);
++    HTTPClient http;
++    http.setTimeout(10000);
++    http.setConnectTimeout(12000);
++    http.setReuse(true);   // una stretta di mano sola, poi si riusa
++    static uint8_t manda[sizeof(vivo)];
++    int errori = 0;
++    while (!basta && !ceduto && errori < 5) {
++      bool con = false;
++      char es[100] = "";
++      int quanti;
++      portENTER_CRITICAL(&telMux);
++      if (vivoNuovo) { memcpy(manda, vivo, sizeof(vivo)); vivoNuovo = false; con = true; }
++      quanti = nFatti;
++      portEXIT_CRITICAL(&telMux);
++      for (int i = 0, p = 0; i < quanti; i++)
++        p += snprintf(es + p, sizeof(es) - p, "%s%lu:%u", i ? "," : "", (unsigned long)fatti[i].id, fatti[i].r);
++      if (errori % 2) cli.setCACertBundle(crtDiarioIni, (size_t)(crtDiarioFim - crtDiarioIni));
++      else { cli.setCACertBundle(nullptr, 0); cli.setCACert(RADICI_DIARIO); }
++      int c = -1;
++      if (http.begin(cli, dove)) {
++        http.addHeader("Content-Type", "application/octet-stream");
++        http.addHeader("Authorization", String("Bearer ") + tChiave);
++        http.addHeader("X-Tel", telHash);
++        http.addHeader("X-Ascolto", telUsb ? "1" : "0");
++        if (es[0]) http.addHeader("X-Esiti", es);
++        c = http.POST(manda, con ? sizeof(manda) : 1);   // mai vuoto: servirebbe Content-Length a mano
++        if (c == 200) {
++          String r = http.getString();
++          if (r.startsWith("1 ")) {
++            errori = 0;
++            portENTER_CRITICAL(&telMux);
++            for (int i = quanti; i < nFatti; i++) fatti[i - quanti] = fatti[i];
++            nFatti = nFatti - quanti;
++            portEXIT_CRITICAL(&telMux);
++            leggiComandi(r);
++          } else c = -50;
++        }
++        http.end();
++      }
++      if (c != 200) {
++        errori++;
++        cli.stop();
++        if (con) vivoNuovo = true;
++      }
++      uint32_t t0 = millis(), quanto = c != 200 ? 2000UL * errori : dalVivo ? 1200 : telUsb ? 8000 : 3000;
++      while (!basta && !ceduto && millis() - t0 < quanto && !(c == 200 && nFatti && millis() - t0 > 150))
++        vTaskDelay(pdMS_TO_TICKS(50));
++    }
++    esito = errori >= 5 ? -60 : 200;
++    http.setReuse(false);
++    http.end();
++    cli.stop();
++  }
++  finito = true;
++  vTaskDelete(nullptr);
++}
++
++static void riempi(const char *fw, uint8_t *c) {
++  progressiStato(pet, rtcEpoch(), fw, c);
++  progressiBleDiagnosi(c);
++  progressiSquadra(pet, c + PROG_STATO_LEN);
++  progressiDex(pet, c + PROG_STATO_LEN + PROG_SQUADRA_LEN);
++  progressiOggetti(pet, c + PROG_STATO_LEN + PROG_SQUADRA_LEN + PROG_DEX_LEN);
++  progressiViaggi(pet, c + sizeof(corpo) - PROG_VIAGGI_LEN);
++}
++
++static void preparaVivo(const char *fw) {
++  static uint8_t v[sizeof(vivo)];
++  riempi(fw, v);
++  portENTER_CRITICAL(&telMux);
++  memcpy(vivo, v, sizeof(v));
++  vivoNuovo = true;
++  portEXIT_CRITICAL(&telMux);
++}
++
++static bool vicino() { return millis() - dito < VICINO_MS; }
++void progressiNetDito() { dito = millis(); }
++
++bool progressiNetComando(uint32_t *id, uint8_t *tipo, uint16_t *arg) {
++  if (!nCoda || nFatti >= 6) return false;
++  portENTER_CRITICAL(&telMux);
++  TelCmd c = coda[0];
++  for (int i = 1; i < nCoda; i++) coda[i - 1] = coda[i];
++  nCoda = nCoda - 1;
++  portEXIT_CRITICAL(&telMux);
++  if (c.id <= ultimoCmd) return false;
++  // si segna PRIMA di eseguire: meglio un comando perso che uno ripetuto
++  ultimoCmd = c.id;
++  Preferences p;
++  if (p.begin("diario", false)) p.putUInt("cmd", ultimoCmd);
++  p.end();
++  *id = c.id; *tipo = c.tipo; *arg = c.arg;
++  if (c.tipo == 90) {   // l'app rinuncia al telecomando
++    progressiTelSpegni();
++    return false;
++  }
++  return true;
++}
++
++void progressiNetFatto(uint32_t id, uint8_t r) {
++  portENTER_CRITICAL(&telMux);
++  if (nFatti < 6) { uint8_t n = nFatti; fatti[n].id = id; fatti[n].r = r; nFatti = n + 1; }
++  portEXIT_CRITICAL(&telMux);
++  vivoDa = 0;   // subito lo stato aggiornato
++  ascoltaDa = millis();
++}
++
++const char *progressiTelChiave(bool crea) {
++  carica();
++  if (!tel[0] && crea) {
++    uint8_t b[32];
++    esp_fill_random(b, sizeof(b));   // con la radio accesa e' casuale davvero
++    char k[65];
++    sha256Hex(b, k);
++    Preferences p;
++    bool ok = p.begin("diario", false) && p.putString("tel", k) == 64;
++    p.end();
++    if (!ok) return "";
++    strlcpy(tel, k, sizeof(tel));
++    impronta(tel, telHash);
++  }
++  return tel;
++}
++
++void progressiTelSpegni() {
++  tel[0] = telHash[0] = 0;
++  nCoda = 0;
++  basta = true;
++  Preferences p;
++  if (p.begin("diario", false)) p.remove("tel");
++  p.end();
++}
++
++static bool avviaAscolto() {
++  memcpy(tUrl, url, sizeof(url));
++  memcpy(tChiave, chiave, sizeof(chiave));
++  basta = finito = dalVivo = vivoNuovo = false;
++  telUsb = usbPresent();
++  ascoltaDa = millis();
++  vivoDa = 0;
++  if (xTaskCreatePinnedToCore(ascolta, "telecom", 14336, nullptr, 1, nullptr, 0) != pdPASS) return false;
++  fase = ASCOLTA;
++  Serial.println("[tel] in ascolto");
++  return true;
++}
++
 +static void chiudi(uint32_t ora, int e) {
 +  if (!ceduto) redeDesligaSta();   // se la radio e' di altri non si tocca
 +  ceduto = false;
 +  fase = FERMO;
 +  ultimoEsito = e;
-+  prossimo = ora + (e == 200 ? (usbPresent() ? OGNI_USB_MS : OGNI_BAT_MS) : RIPROVA_MS);
++  prossimo = ora + (e == 200 ? (usbPresent() ? OGNI_USB_MS : tel[0] ? TEL_BAT_MS : OGNI_BAT_MS) : RIPROVA_MS);
 +  if (e == 200 && tInviate != inviate) {
 +    inviate = tInviate;
 +    Preferences p;
@@ -1072,7 +1364,47 @@ index 0000000..fef50a7
 +
 +void progressiNetTick(uint32_t ora, bool libero, const char *fw) {
 +  if (fase == INVIA) {
-+    if (finito) chiudi(ora, esito);
++    if (!finito) return;
++    // appena mandati i progressi si resta collegati ad ascoltare, se e' il caso
++    bool resta = esito == 200 && tel[0] && libero && !ceduto && !vicino() && tInviate >= progressiFotoTotale();
++    if (resta) {
++      ultimoEsito = 200;
++      prossimo = ora + (usbPresent() ? OGNI_USB_MS : TEL_BAT_MS);
++      if (tInviate != inviate) {
++        inviate = tInviate;
++        Preferences p;
++        if (p.begin("diario", false)) p.putUShort("inviate", inviate);
++        p.end();
++      }
++      if (avviaAscolto()) return;
++    }
++    chiudi(ora, esito);
++    return;
++  }
++  static uint32_t senzaRete = 0;
++  if (fase == ASCOLTA) {
++    if (finito) {
++      bool guasto = esito != 200, toltaRadio = ceduto;
++      chiudi(ora, 200);
++      if (guasto || toltaRadio || senzaRete) prossimo = ora + 120000;
++      senzaRete = 0;
++      return;
++    }
++    telUsb = usbPresent();
++    if (WiFi.status() == WL_CONNECTED) senzaRete = 0;
++    else if (!senzaRete) senzaRete = ora ? ora : 1;
++    bool tempo = !telUsb && !dalVivo && !nCoda && !nFatti && millis() - ascoltaDa > ASCOLTO_BAT_MS;
++    bool foto = progressiFotoTotale() > inviate;   // c'e' un'istantanea da consegnare
++    if (!libero || vicino() || tempo || (senzaRete && ora - senzaRete > 10000) ||
++        (int32_t)(ora - prossimo) >= 0 || (foto && !nCoda && !nFatti && millis() - ascoltaDa > 4000)) {
++      if (foto || (int32_t)(ora - prossimo) >= 0) subito = true;   // c'e' un invio da fare
++      basta = true;
++      return;
++    }
++    if (dalVivo ? (!vivoDa || millis() - vivoDa > 3000) : (nFatti && !vivoDa)) {
++      preparaVivo(fw);
++      vivoDa = millis() | 1;
++    }
 +    return;
 +  }
 +  if (fase == CONNETTE) {
@@ -1080,12 +1412,7 @@ index 0000000..fef50a7
 +    int8_t s = redeStaEstado();
 +    if (s < 0) { chiudi(ora, -10 + s); return; }
 +    if (s == 0) return;
-+    progressiStato(pet, rtcEpoch(), fw, corpo);
-+    progressiBleDiagnosi(corpo);
-+    progressiSquadra(pet, corpo + PROG_STATO_LEN);
-+    progressiDex(pet, corpo + PROG_STATO_LEN + PROG_SQUADRA_LEN);
-+    progressiOggetti(pet, corpo + PROG_STATO_LEN + PROG_SQUADRA_LEN + PROG_DEX_LEN);
-+    progressiViaggi(pet, corpo + sizeof(corpo) - PROG_VIAGGI_LEN);
++    riempi(fw, corpo);
 +    memcpy(tUrl, url, sizeof(url));
 +    memcpy(tChiave, chiave, sizeof(chiave));
 +    tInviate = inviate;
@@ -1107,6 +1434,11 @@ index 0000000..fef50a7
 +  partiti = pet.avDesde;
 +  spediti = pet.ativ.desde;
 +  if (!url[0] || !redeTemRede() || !libero) return;
++  // col cavo e nessuno vicino: si torna in ascolto senza aspettare il prossimo invio
++  static bool eraVicino = true;
++  bool v = vicino();
++  if (tel[0] && usbPresent() && eraVicino && !v && ora > PRIMO_MS) subito = true;
++  eraVicino = v;
 +  if (!subito && (int32_t)(ora - prossimo) < 0) return;
 +  if (redeOcupada() || radioLigado() || atuTrabalhando() || WiFi.getMode() != WIFI_OFF) return;
 +  if (progressiCollegato()) return;   // il telefono sta gia' leggendo via Bluetooth
@@ -1161,6 +1493,8 @@ index 0000000..fef50a7
 +    serverAggiornamenti();
 +  } else if (a == "ORA") {
 +    subito = true;
++  } else if (a == "TELOFF") {
++    progressiTelSpegni();
 +  } else if (a == "FOTO") {
 +    progressiFotoChiedi();
 +  }
@@ -1181,10 +1515,10 @@ index 0000000..fef50a7
 +}
 diff --git a/progressi_net.h b/progressi_net.h
 new file mode 100644
-index 0000000..540768d
+index 0000000..3e12934
 --- /dev/null
 +++ b/progressi_net.h
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,20 @@
 +#pragma once
 +// Invio dei progressi a un server personale, dal Wi-Fi di casa gia' salvato nel
 +// gioco. Accende il Wi-Fi, manda 943 byte in HTTPS e lo spegne.
@@ -1198,6 +1532,12 @@ index 0000000..540768d
 +void progressiTlsPronto();                    // memoria della connessione sicura in PSRAM
 +void progressiNetPresto();                    // c'e' una foto nuova: invia tra poco
 +void progressiNetCede();                      // un'altra parte del gioco vuole la radio
++// Telecomando (solo dopo l'abbinamento confermato col dito sullo schermo).
++void progressiNetDito();                                           // qualcuno sta toccando
++bool progressiNetComando(uint32_t *id, uint8_t *tipo, uint16_t *arg);  // il prossimo da eseguire
++void progressiNetFatto(uint32_t id, uint8_t esito);
++const char *progressiTelChiave(bool crea);                        // "" = mai abbinato
++void progressiTelSpegni();
 +bool progressiNetSerial(const String &riga);  // true = era un comando DIARIO
 diff --git a/progressi_radici.h b/progressi_radici.h
 new file mode 100644
@@ -1604,6 +1944,113 @@ index 67857af..7ff3f84 100644
  }
  
  void atuSerial(const String &line) {
+diff --git a/telecomando.ino b/telecomando.ino
+new file mode 100644
+index 0000000..7336dee
+--- /dev/null
++++ b/telecomando.ino
+@@ -0,0 +1,101 @@
++// Telecomando: i comandi arrivati dall'app via internet (progressi_net.cpp) si
++// eseguono qui, nel loop() e con le stesse funzioni del tocco. Niente che faccia
++// perdere un Pokemon: liberare, scambiare, salutare e cancellare restano sulla scheda.
++#ifdef ESP_PLATFORM
++#include "progressi_foto.h"
++#include "progressi_net.h"
++#include "progressi_ble.h"
++
++enum : uint8_t { TR_OK = 0, TR_INUTILE = 1, TR_OCCUPATO = 2, TR_DORME = 3, TR_VIAGGIO = 4, TR_UOVO = 5, TR_NO = 7 };
++
++static uint8_t telEsegui(uint8_t tipo, uint16_t arg) {
++  if (tipo == 10) { progressiFotoChiedi(); return TR_OK; }
++  if (introOpen || pet.awaitingStarter() || trocaOpen || bt.open || atOpen || gymOpen || quizOpen ||
++      kbOpen || choiceKind || apagarUntil || confirmUntil || determUntil || bathUntil ||
++      pet.ceremony || pet.evolving() || atuPausaBicho())
++    return TR_OCCUPATO;
++  if (pet.isEgg()) return TR_UOVO;
++  if (tipo == 9) {
++    if (!pet.aventuraAtiva()) return TR_INUTILE;
++    aventuraRichiama();
++    return TR_OK;
++  }
++  if (pet.aventuraAtiva()) return TR_VIAGGIO;
++  if (tipo == 4) {
++    if (pet.sleeping == (arg != 0)) return TR_INUTILE;
++    pet.toggleLight();
++    return TR_OK;
++  }
++  if (pet.sleeping) return TR_DORME;
++  switch (tipo) {
++    case 1:
++      if (arg > 2) return TR_NO;
++      pet.feedBerry((uint8_t)arg);
++      return TR_OK;
++    case 2: pet.feedCandy(); return TR_OK;
++    case 5: startBath(); return TR_OK;
++    case 6: {
++      // le carezze passano dallo stesso contatore del dito: troppe lo stancano
++      const uint8_t m = mimos.toque(true, millis());
++      if (m == MIMO_IRRITADO) { mimoReage(m); return TR_INUTILE; }
++      pet.caress();
++      mimoReage(m);
++      return TR_OK;
++    }
++    case 7: {
++      if (!arg || arg >= ITEM_COUNT) return TR_NO;
++      const uint8_t fx = ITEM_TBL[arg].fx;
++      if (fx != IT_POTION && fx != IT_FULLREST && fx != IT_REVIVE && fx != IT_ETHER &&
++          fx != IT_ELIXIR && fx != IT_VITAMIN && fx != IT_RARECANDY)
++        return TR_NO;
++      return pet.useItem((uint8_t)arg) ? TR_OK : TR_INUTILE;
++    }
++    case 8:
++      if (cardOpen || galleryOpen || clockOpen || mapOpen || rematchOpen) return TR_OCCUPATO;
++      feedMenuUntil = 0;
++      aventuraComeca();
++      return pet.aventuraAtiva() ? TR_OK : TR_NO;
++  }
++  return TR_NO;
++}
++
++void telecomandoTick() {
++  uint8_t tipo;
++  uint16_t arg;
++  uint32_t id;
++  if (progressiNetComando(&id, &tipo, &arg)) {
++    uint8_t r = telEsegui(tipo, arg);
++    Serial.printf("[tel] %u %u -> %u\n", tipo, arg, r);
++    progressiNetFatto(id, r);
++  }
++}
++
++// La richiesta di abbinamento, sopra a tutto: la conferma e' un dito sullo schermo.
++bool telecomandoDisegna() {
++  if (!progressiAbbinaChiede()) return false;
++  drawDexSkin();
++  gfx->fillRoundRect(53, 128, 360, 210, 22, INK_K);
++  gfx->fillRoundRect(57, 132, 352, 202, 19, UI_WHITE);
++  gfx->setTextColor(UI_INK);
++  setSize(3); setCur(centerX("TELECOMANDO", 3), 154); printT("TELECOMANDO");
++  setSize(2); setCur(centerX("Permetti all'app di", 2), 196); printT("Permetti all'app di");
++  setCur(centerX("comandare il gioco?", 2), 220); printT("comandare il gioco?");
++  redeBotao(77, 264, 148, 50, UI_BAR_BAD, UI_WHITE, "NO");
++  redeBotao(241, 264, 148, 50, UI_BAR_OK, UI_WHITE, "SI");
++  gfx->flush();
++  return true;
++}
++
++bool telecomandoTocco(int16_t x, int16_t y) {
++  if (!progressiAbbinaChiede()) return false;
++  if (y >= 256 && y <= 322) {
++    if (x >= 241 && x <= 397) { progressiAbbinaRisposta(true); sfxPlay(SFX_TAP); }
++    else if (x >= 69 && x <= 225) { progressiAbbinaRisposta(false); sfxPlay(SFX_DENY); }
++  }
++  return true;
++}
++#else
++void telecomandoTick() {}
++bool telecomandoDisegna() { return false; }
++bool telecomandoTocco(int16_t, int16_t) { return false; }
++#endif
 diff --git a/troca_radio.cpp b/troca_radio.cpp
 index d7575cf..bdabba9 100644
 --- a/troca_radio.cpp
