@@ -1,5 +1,5 @@
 diff --git a/TamaPoke.ino b/TamaPoke.ino
-index eed0755..44cfe42 100644
+index eed0755..644d46d 100644
 --- a/TamaPoke.ino
 +++ b/TamaPoke.ino
 @@ -26,6 +26,12 @@
@@ -20,11 +20,11 @@ index eed0755..44cfe42 100644
  // Version del firmware. Subir este numero en cada release (y manifest.json para
  // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
 -#define FW_VERSION "1.67"
-+#define FW_VERSION "1.67.19"
++#define FW_VERSION "1.67.20"
  
  // RGB de 8 bits al 565 del panel. Arriba del todo porque una macro es
  // texto: usada antes de esta linea, el compilador no la conoce.
-@@ -818,7 +824,38 @@ void setup() {
+@@ -818,7 +824,46 @@ void setup() {
  }
  
  // carga/descarga el sprite de SD cuando cambia la especie
@@ -60,10 +60,18 @@ index eed0755..44cfe42 100644
 +
  void ensureMon() {
 +  riprovaSprite();
++#ifdef ESP_PLATFORM
++  // le miniature si leggevano solo all'accensione: se quella volta va male, si riprova
++  static uint32_t mini = 0;
++  if (!thumbs.loaded && sdUsable() && !redeOcupada() && !atuTrabalhando() && !bt.open && millis() - mini > 10000) {
++    mini = millis();
++    thumbs.load();
++  }
++#endif
    if (pet.speciesId == monFor && monShinyFor == pet.shiny && !sdDirty) return;
    // los ficheros recien recibidos pueden incluir un thumbs.bin nuevo, que se
    // cargaba solo en setup(): sin esto no se veia en la galeria hasta reiniciar
-@@ -858,6 +895,13 @@ void loop() {
+@@ -858,6 +903,13 @@ void loop() {
    pet.quizTick(millis());
    battleTick();  // avanza las fases del combate, si hay uno abierto
    trocaLoop();   // a troca entre placas (so faz algo com a tela aberta)
@@ -77,7 +85,7 @@ index eed0755..44cfe42 100644
    redeLoop(now); // o Wi-Fi: acerta o relogio uma vez por dia (rede_ui.ino)
  
    // O retrato do bicho que esta na tela, trazido AQUI e nao no
-@@ -1130,6 +1174,8 @@ void loop() {
+@@ -1130,6 +1182,8 @@ void loop() {
    // musica cala (tocava em laco a noite toda). Num toque a tela acende e
    // homeMusic() a traz de volta.
    if (passeio && (screenOff || dimStage >= 1)) musicStop();
@@ -86,7 +94,7 @@ index eed0755..44cfe42 100644
    if (!screenOff && now - lastRender >= cadencia) {
      lastRender = now;
      uint32_t t0 = millis();
-@@ -1194,6 +1240,9 @@ void handleSerial() {
+@@ -1194,6 +1248,9 @@ void handleSerial() {
    if (line.length() == 0) return;
    if (sdSerialCommand(line)) return;
    if (usbMscSerialCommand(line)) return;
@@ -96,7 +104,7 @@ index eed0755..44cfe42 100644
  
    if (line.startsWith("GESTOS")) {
      String q = line.substring(6);
-@@ -2320,6 +2369,9 @@ void handleTouch() {
+@@ -2320,6 +2377,9 @@ void handleTouch() {
    if (Wire.endTransmission() != 0) return;  // no responde: se reintenta en 20 ms
    int16_t x, y;
    bool pressed = touch.getPoint(&x, &y, 1) > 0;
@@ -106,7 +114,7 @@ index eed0755..44cfe42 100644
  
    // gimnasio: cada toque cuenta al instante, sin esperar a soltar. El reloj
    // corre y hacer pasar el golpe por el detector de gestos le metia un
-@@ -2504,6 +2556,7 @@ void onSwipe(int dir) {
+@@ -2504,6 +2564,7 @@ void onSwipe(int dir) {
  }
  
  void onTap(int16_t x, int16_t y) {
@@ -114,7 +122,7 @@ index eed0755..44cfe42 100644
    // Serial.printf("TOUCH %d %d\n", x, y);  // diagnostico (silenciado: satura el log)
    if (introOpen) {              // la intro se come todo hasta que termina
      introTap(x, y);
-@@ -3643,6 +3696,7 @@ static void renderApagar() {
+@@ -3643,6 +3704,7 @@ static void renderApagar() {
  }
  
  void render() {
@@ -2137,10 +2145,10 @@ index 1855564..380394a 100644
    WiFi.setAutoReconnect(false);
    WiFi.begin(ssid, senha[0] ? senha : nullptr);
 diff --git a/rede_ui.ino b/rede_ui.ino
-index 67857af..fdd020f 100644
+index 67857af..1f14825 100644
 --- a/rede_ui.ino
 +++ b/rede_ui.ino
-@@ -242,8 +242,19 @@ void renderRedeFuso() {
+@@ -242,8 +242,25 @@ void renderRedeFuso() {
  // o botao: verde "Nova versao: vX" quando ha, senao "Procurar versao nova"
  // (que e o mesmo acerto da hora: ele pergunta a versao na mesma conexao).
  void renderRedeVersao() {
@@ -2154,14 +2162,20 @@ index 67857af..fdd020f 100644
 +    else snprintf(leg, sizeof(leg), "v%s: %s (%d/%d)", atuVersaoAtual(), atuTextoErro((AtuRes)chk), chk, atuHttp());
 +  }
 +  // sempre visibile, dopo tutto il resto: prima l'esito della ricerca lo copriva
-+  uint8_t sdg[2];
-+  sdDiagnosi(sdg);
-+  if (sdg[0] >> 4) snprintf(leg + strlen(leg), sizeof(leg) - strlen(leg), " SD %u-%u-%u", sdg[0] >> 4, sdg[0] & 15, sdg[1]);
-+  else strncat(leg, " SD ok", sizeof(leg) - strlen(leg) - 1);
++#ifdef ESP_PLATFORM
++  char dia[72];
++  // C = Pokemon di casa, M = miniature, S = sfondo: 1 se e' in memoria
++  int kd = snprintf(dia, sizeof(dia), "C%d M%d S%d ", (int)pmd.loaded, (int)thumbs.loaded, (int)homeBg.loaded);
++  sdDiagnosiTesto(dia + kd, sizeof(dia) - kd);
++  gfx->setTextColor(CARD_SOFT);
++  setSize(1);
++  setCur(centerX(dia, 1), RD_NOVA_LEG_Y - 11);
++  printT(dia);
++#endif
    uint8_t tl = tallaQueCabe(leg, RD_NOVA_LEG_Y, 2, 0);
    gfx->setTextColor(CARD_SOFT);
    setSize(tl);
-@@ -852,11 +863,11 @@ void redeSerial(const String &line) {
+@@ -852,11 +869,11 @@ void redeSerial(const String &line) {
  void atuSerialEstado() {
    AtuProgresso *p = atuProgresso();
    Serial.printf("atu atual=%s nova=%s bytes=%lu rede=%d trabalhando=%d etapa=%u arq=%u/%u "
@@ -2352,10 +2366,10 @@ index 0000000..c7c3e46
 +bool ripApplica(Pet &p, const RipDati &d);   // false = il gioco non ha potuto salvare
 diff --git a/sdlee.h b/sdlee.h
 new file mode 100644
-index 0000000..f7524bd
+index 0000000..d158fbf
 --- /dev/null
 +++ b/sdlee.h
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,20 @@
 +#pragma once
 +// Letture dalla SD che non dipendono dalla memoria del momento. Il controller della
 +// scheda scrive solo in RAM interna: leggendo dritto in PSRAM il driver deve trovarne
@@ -2373,12 +2387,14 @@ index 0000000..f7524bd
 +// L'ultimo guasto, per la diagnosi nell'app.
 +enum : uint8_t { SDG_NO = 0, SDG_SCHEDA, SDG_APRE, SDG_LEGGE, SDG_MEMORIA, SDG_FORMATO, SDG_USB };
 +void sdGuasto(uint8_t motivo);
++void sdGuastoIn(uint8_t motivo, const char *path);
++void sdDiagnosiTesto(char *o, size_t n);   // per la schermata Wi-Fi
 +void sdDiagnosi(uint8_t out[2]);  // [motivo | volte << 4, memoria]
 diff --git a/sdmon.cpp b/sdmon.cpp
-index 95f9347..e977dd8 100644
+index 95f9347..ddc81c9 100644
 --- a/sdmon.cpp
 +++ b/sdmon.cpp
-@@ -5,6 +5,93 @@
+@@ -5,6 +5,115 @@
  #include "pin_config.h"
  #include <FS.h>
  #include <SD_MMC.h>
@@ -2399,6 +2415,28 @@ index 95f9347..e977dd8 100644
 +                                   : heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024;
 +  sdgMem = (uint8_t)(k > 255 ? 255 : k);
 +  Serial.printf("[sd] guasto %u, mem %u\n", motivo, sdgMem);
++#endif
++}
++static char sdgDove[16] = "";
++static uint16_t sdgBuone = 0;
++static bool sdgLettaMale = false;   // l'ultima lettura si e' interrotta: non e' il file a essere rovinato
++static void sdBuona() { if (sdgBuone < 999) sdgBuone++; }
++void sdGuastoIn(uint8_t motivo, const char *path) {
++  if (motivo == SDG_FORMATO && sdgLettaMale) motivo = SDG_LEGGE;
++  sdgLettaMale = false;
++  const char *n = strrchr(path, '/');
++  snprintf(sdgDove, sizeof(sdgDove), "%s", n ? n + 1 : path);
++  sdGuasto(motivo);
++}
++// Una riga che dice tutto: letture riuscite, guasti, l'ultimo file, e la memoria.
++void sdDiagnosiTesto(char *o, size_t n) {
++  int k = sdgVolte ? snprintf(o, n, "SD %u-%u-%u %s", sdgVolte, sdgMotivo, sdgMem, sdgDove)
++                   : snprintf(o, n, "SD ok");
++  if (k < 0 || (size_t)k >= n) return;
++#ifdef ESP_PLATFORM
++  snprintf(o + k, n - k, " L%u P%u R%u", sdgBuone,
++           (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024),
++           (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024));
 +#endif
 +}
 +void sdDiagnosi(uint8_t o[2]) { o[0] = (uint8_t)(sdgMotivo | sdgVolte << 4); o[1] = sdgMem; }
@@ -2424,7 +2462,7 @@ index 95f9347..e977dd8 100644
 +    int r = (int)f.read(paso, t);
 +    if (r <= 0) {
 +      if (inizio + fatto >= f.size()) break;            // il file finisce qui davvero
-+      if (++male > 5) { sdGuasto(SDG_LEGGE); break; }
++      if (++male > 5) { sdgLettaMale = true; break; }
 +      delay(15);
 +      f.seek(inizio + fatto);
 +      continue;
@@ -2460,7 +2498,7 @@ index 95f9347..e977dd8 100644
 +    errno = 0;
 +    // solo "non esiste" vuol dire che manca: ogni altro esito e' un guasto da riprovare
 +    if (stat(vero, &st) != 0 && errno == ENOENT) return f;
-+    if (i == 3) { sdGuasto(SDG_APRE); sdMalata = true; break; }
++    if (i == 3) { sdGuastoIn(SDG_APRE, path); sdMalata = true; break; }
 +    if (sdScorta) { heap_caps_free(sdScorta); sdScorta = nullptr; }
 +    delay(15);
 +    f = SD_MMC.open(path, FILE_READ);
@@ -2472,16 +2510,27 @@ index 95f9347..e977dd8 100644
  
  uint16_t fxGolpesEsperados = 0;   // lo rellena el sketch con MOVE_COUNT
  bool sdReady = false;
-@@ -69,7 +156,7 @@ bool PmdMon::loadAvMega(int16_t base, uint8_t forma) {
+@@ -68,8 +177,18 @@ bool PmdMon::loadAvMega(int16_t base, uint8_t forma) {
+ }
  
  bool PmdMon::loadFile(int16_t dexNum, bool shiny, int16_t extra, char pref, const char *rota) {
++  // letto male o scartato: si riapre da capo, perche' dopo un errore quel file non legge piu'
++  for (uint8_t i = 0; i < 3; i++) {
++    bool riprova = false;
++    if (loadUna(dexNum, shiny, extra, pref, rota, riprova)) { sdBuona(); return true; }
++    if (!riprova) break;
++  }
++  return false;
++}
++
++bool PmdMon::loadUna(int16_t dexNum, bool shiny, int16_t extra, char pref, const char *rota, bool &riprova) {
    unload();
 -  if (!sdUsable()) return false;
 +  if (!sdUsable()) { sdGuasto(sdReady ? SDG_USB : SDG_SCHEDA); return false; }
    if (extra < 0 && dexNum < 1) return false;
  
    char path[28];
-@@ -82,20 +169,23 @@ bool PmdMon::loadFile(int16_t dexNum, bool shiny, int16_t extra, char pref, cons
+@@ -82,20 +201,25 @@ bool PmdMon::loadFile(int16_t dexNum, bool shiny, int16_t extra, char pref, cons
      snprintf(path, sizeof(path), "/mons/%c%s%03d.bin", pref,
               shiny ? "s" : "", dexNum);
    if (rota) snprintf(path, sizeof(path), "%s", rota);
@@ -2496,21 +2545,46 @@ index 95f9347..e977dd8 100644
 +    f = sdAbre(path);
 +  }
 +  if (!f) {
-+    if (!sdMalata && !rota && pref == 'p') sdGuasto(SDG_FORMATO);   // il file proprio non c'e'
++    if (!sdMalata && !rota && pref == 'p') sdGuastoIn(SDG_FORMATO, path);   // il file proprio non c'e'
 +    return false;
    }
 -  if (!f) return false;
  
    uint32_t size = f.size();
-   if (size < 7 || size > 3UL * 1024 * 1024) { f.close(); return false; }
+-  if (size < 7 || size > 3UL * 1024 * 1024) { f.close(); return false; }
 -  blob = (uint8_t *)ps_malloc(size);
 -  if (!blob || f.read(blob, size) != size || memcmp(blob, "TPK2", 4) != 0) {
++  if (size < 7 || size > 3UL * 1024 * 1024) { f.close(); riprova = true; sdGuastoIn(SDG_FORMATO, path); return false; }
 +  blob = (uint8_t *)sdMem(size);
 +  if (!blob || sdLee(f, blob, size) != size || memcmp(blob, "TPK2", 4) != 0) {
++    sdGuastoIn(blob ? SDG_FORMATO : SDG_MEMORIA, path);
++    riprova = blob != nullptr;
      if (blob) { free(blob); blob = nullptr; }
      f.close();
      return false;
-@@ -250,7 +340,7 @@ void SdThumbs::unload() {
+@@ -104,7 +228,7 @@ bool PmdMon::loadFile(int16_t dexNum, bool shiny, int16_t extra, char pref, cons
+ 
+   uint8_t nActs = blob[4];
+   memcpy(&palCount, blob + 5, 2);
+-  if (palCount > 256 || (uint32_t)7 + palCount * 2 > size) { unload(); return false; }
++  if (palCount > 256 || (uint32_t)7 + palCount * 2 > size) { unload(); riprova = true; sdGuastoIn(SDG_FORMATO, path); return false; }
+   memcpy(pal, blob + 7, palCount * 2);
+ 
+   const uint8_t *p = blob + 7 + palCount * 2;
+@@ -115,10 +239,10 @@ bool PmdMon::loadFile(int16_t dexNum, bool shiny, int16_t extra, char pref, cons
+     // Ya no hay tope de frames: las duraciones se apuntan en el blob en vez de
+     // copiarse a un array fijo (ver PmdAct en sdmon.h). El unico limite real
+     // es nf <= 255 porque el campo del fichero es un u8, y el tamano total.
+-    if (id >= PMD_NACTS) { unload(); return false; }
++    if (id >= PMD_NACTS) { unload(); riprova = true; sdGuastoIn(SDG_FORMATO, path); return false; }
+     // valida que las duraciones y los frames caben en el blob (fichero truncado)
+     uint32_t bytes = (uint32_t)nf * 2 + (uint32_t)w * h * nf;
+-    if (w == 0 || h == 0 || nf == 0 || p + bytes > end) { unload(); return false; }
++    if (w == 0 || h == 0 || nf == 0 || p + bytes > end) { unload(); riprova = true; sdGuastoIn(SDG_FORMATO, path); return false; }
+     PmdAct &a = acts[id];
+     a.w = w;
+     a.h = h;
+@@ -250,7 +374,7 @@ void SdThumbs::unload() {
  bool SdThumbs::load() {
    unload();  // recargar sin fugar el blob anterior
    if (!sdUsable()) return false;
@@ -2519,7 +2593,7 @@ index 95f9347..e977dd8 100644
    if (!f) {
      Serial.println("sin thumbs.bin (galeria sin miniaturas)");
      return false;
-@@ -262,8 +352,8 @@ bool SdThumbs::load() {
+@@ -262,8 +386,9 @@ bool SdThumbs::load() {
      f.close();
      return false;
    }
@@ -2527,10 +2601,11 @@ index 95f9347..e977dd8 100644
 -  if (!data || f.read(data, sz) != sz || memcmp(data, "TPTH", 4) != 0) {
 +  data = (uint8_t *)sdMem(sz);
 +  if (!data || sdLee(f, data, sz) != sz || memcmp(data, "TPTH", 4) != 0) {
++    sdGuastoIn(data ? SDG_FORMATO : SDG_MEMORIA, "/thumbs");
      Serial.println("thumbs.bin invalido");
      if (data) { free(data); data = nullptr; }
      f.close();
-@@ -301,7 +391,7 @@ SdFx fxMove;
+@@ -301,7 +426,7 @@ SdFx fxMove;
  
  bool sdFirmaGolpes(uint16_t n, const char *(*nome)(uint16_t)) {
    if (!n || !nome || !sdUsable()) return false;
@@ -2539,7 +2614,7 @@ index 95f9347..e977dd8 100644
    if (!f) return false;
    // Linha a linha, lida em blocos: "MOVE_COUNT N" e "<fila> <NOME> <fonte>".
    char ln[96], buf[256];
-@@ -310,7 +400,7 @@ bool sdFirmaGolpes(uint16_t n, const char *(*nome)(uint16_t)) {
+@@ -310,7 +435,7 @@ bool sdFirmaGolpes(uint16_t n, const char *(*nome)(uint16_t)) {
    uint16_t filas = 0;
    bool ok = true, fimArq = false;
    while (ok && !fimArq) {
@@ -2548,7 +2623,7 @@ index 95f9347..e977dd8 100644
      if (lidos <= 0) { fimArq = true; lidos = 1; buf[0] = 10; }   // fecha a ultima linha
      for (int b = 0; ok && b < lidos; b++) {
        char c = buf[b];
-@@ -355,24 +445,24 @@ bool SdTreinador::load(uint8_t i, uint32_t firma) {
+@@ -355,24 +480,24 @@ bool SdTreinador::load(uint8_t i, uint32_t firma) {
    if (falhou == i && millis() - falhouEm < 5000) return false;
    unload();
    if (!sdUsable()) return false;
@@ -2579,7 +2654,7 @@ index 95f9347..e977dd8 100644
    if (f) f.close();
    if (!ok) {
      unload();
-@@ -402,15 +492,15 @@ bool SdTira::load(uint8_t g) {
+@@ -402,15 +527,15 @@ bool SdTira::load(uint8_t g) {
    if (falhou == g && millis() - falhouEm < 5000) return false;
    unload();
    if (!sdUsable()) return false;
@@ -2598,7 +2673,7 @@ index 95f9347..e977dd8 100644
    // Quanto cabe: cada cabecalho lido duas vezes (o tamanho, depois o
    // desenho). Sao no maximo 32 de 8 bytes: barato.
    uint32_t total = 0, tam[SDTIRA_MAX] = { 0 };
-@@ -418,7 +508,7 @@ bool SdTira::load(uint8_t g) {
+@@ -418,7 +543,7 @@ bool SdTira::load(uint8_t g) {
      if (!offs[i]) continue;
      uint8_t e[8];
      uint16_t np, nr;
@@ -2607,7 +2682,7 @@ index 95f9347..e977dd8 100644
      memcpy(&np, e + 4, 2);
      memcpy(&nr, e + 6, 2);
      // A ASSINATURA: a entrada diz de que grupo e de que indice e.
-@@ -426,15 +516,15 @@ bool SdTira::load(uint8_t g) {
+@@ -426,15 +551,15 @@ bool SdTira::load(uint8_t g) {
      tam[i] = 2UL * np + nr;
      total += (tam[i] + 1) & ~1UL;
    }
@@ -2626,7 +2701,7 @@ index 95f9347..e977dd8 100644
      memcpy(&np, e + 4, 2);
      memcpy(&nr, e + 6, 2);
      arts[i].w = e[2];
-@@ -476,16 +566,16 @@ static bool porLeBloco(SdPor &p, File &f, uint8_t ran) {
+@@ -476,16 +601,16 @@ static bool porLeBloco(SdPor &p, File &f, uint8_t ran) {
    Art *caras = p.caras;
    auto unload = [&]() { p.unload(); };
    uint8_t nu = 0;
@@ -2647,7 +2722,7 @@ index 95f9347..e977dd8 100644
    uint32_t bytesPal = 0, bytesRle = 0;
    for (uint8_t i = 0; i < nu; i++) {
      bytesPal += (uint32_t)cabs[i * 8 + 2] * 2;
-@@ -498,8 +588,8 @@ static bool porLeBloco(SdPor &p, File &f, uint8_t ran) {
+@@ -498,8 +623,8 @@ static bool porLeBloco(SdPor &p, File &f, uint8_t ran) {
    // Seis caras de 40x40 dao uns 9 KB, entao 128 KB e folga enorme.
    if (!total || total > 128UL * 1024) { return false; }
  
@@ -2658,7 +2733,7 @@ index 95f9347..e977dd8 100644
  
    // As paletas vao todas na frente (e por isso caem em endereco par, que
    // e o que deixa le-las como u16 sem copiar); os RLE atras.
-@@ -526,11 +616,11 @@ bool SdPor::load(uint16_t d, bool sh) {
+@@ -526,11 +651,11 @@ bool SdPor::load(uint16_t d, bool sh) {
    unload();
    if (!d || !sdUsable()) return false;
  
@@ -2672,7 +2747,7 @@ index 95f9347..e977dd8 100644
    uint16_t cuenta;
    memcpy(&cuenta, cab + 4, 2);
    uint8_t ran = cab[6];
-@@ -559,7 +649,7 @@ bool SdPor::load(uint16_t d, bool sh) {
+@@ -559,7 +684,7 @@ bool SdPor::load(uint16_t d, bool sh) {
    // Dois deslocamentos por especie: normal e shiny, nesta ordem.
    uint32_t off = 0;
    uint32_t ranura = (uint32_t)d * 2 + (sh ? 1 : 0);
@@ -2681,7 +2756,7 @@ index 95f9347..e977dd8 100644
      f.close();
      return false;
    }
-@@ -567,7 +657,7 @@ bool SdPor::load(uint16_t d, bool sh) {
+@@ -567,7 +692,7 @@ bool SdPor::load(uint16_t d, bool sh) {
    // melhor a cara certa na cor errada do que cara nenhuma.
    if (!off && sh) {
      if (!f.seek(8 + 4UL * ((uint32_t)d * 2)) ||
@@ -2690,7 +2765,7 @@ index 95f9347..e977dd8 100644
        f.close();
        return false;
      }
-@@ -599,15 +689,15 @@ void SdTonto::load(uint16_t d, bool sh) {
+@@ -599,15 +724,15 @@ void SdTonto::load(uint16_t d, bool sh) {
    if (!d || !sdUsable()) return;
    dex = d;
    shiny = sh;
@@ -2709,7 +2784,7 @@ index 95f9347..e977dd8 100644
    if (ok) {
      memcpy(&de, e, 2);
      memcpy(&rl, e + 8, 2);
-@@ -616,8 +706,8 @@ void SdTonto::load(uint16_t d, bool sh) {
+@@ -616,8 +741,8 @@ void SdTonto::load(uint16_t d, bool sh) {
    }
    if (ok) {
      const uint32_t pal = (uint32_t)e[6] * 2, total = pal + rl;
@@ -2720,7 +2795,7 @@ index 95f9347..e977dd8 100644
        art.w = e[4];
        art.h = e[5];
        art.pal = (const uint16_t *)blob;
-@@ -637,12 +727,12 @@ bool SdPor::loadMega(uint16_t base, uint8_t forma, bool sh) {
+@@ -637,12 +762,12 @@ bool SdPor::loadMega(uint16_t base, uint8_t forma, bool sh) {
    if (!base || !forma || !sdUsable()) return false;
    char path[24];
    snprintf(path, sizeof(path), "/por/m%03u_%u.bin", (unsigned)base, (unsigned)forma);
@@ -2735,7 +2810,7 @@ index 95f9347..e977dd8 100644
    memcpy(&d, cab + 6, 2);
    memcpy(offs, cab + 10, 8);
    uint32_t off = offs[sh ? 1 : 0];
-@@ -693,13 +783,13 @@ bool SdAnim::load(uint16_t mv, const char *nome, bool deRival, uint8_t hit_) {
+@@ -693,13 +818,13 @@ bool SdAnim::load(uint16_t mv, const char *nome, bool deRival, uint8_t hit_) {
    // sem reler nada do SD.
    if (hit_ && !SD_MMC.exists(path)) return false;
    unload();
@@ -2752,7 +2827,7 @@ index 95f9347..e977dd8 100644
    f.close();
    if (!lido) { free(b); return false; }
  
-@@ -762,13 +852,13 @@ bool SdClima::load(uint8_t qual) {
+@@ -762,13 +887,13 @@ bool SdClima::load(uint8_t qual) {
    if (!sdUsable() || !qual) return false;
    char path[32];
    snprintf(path, sizeof(path), "/anim/w_%u.bin", (unsigned)qual);
@@ -2769,7 +2844,7 @@ index 95f9347..e977dd8 100644
    f.close();
    if (!lido) { free(b); return false; }
  
-@@ -821,12 +911,12 @@ bool SdFx::load(uint16_t mv) {
+@@ -821,12 +946,12 @@ bool SdFx::load(uint16_t mv) {
    unload();
    if (!sdUsable()) return false;
  
@@ -2784,7 +2859,7 @@ index 95f9347..e977dd8 100644
    memcpy(&cuenta, cab + 4, 2);
    // La cuenta tiene que ser EXACTAMENTE la de la tabla embarcada, no
    // solo "mayor que el indice". fx.bin se indexa por numero de golpe, y
-@@ -852,17 +942,17 @@ bool SdFx::load(uint16_t mv) {
+@@ -852,17 +977,17 @@ bool SdFx::load(uint16_t mv) {
    if (mv >= cuenta) { f.close(); return false; }
  
    uint32_t off = 0;
@@ -2805,7 +2880,7 @@ index 95f9347..e977dd8 100644
    uint32_t bytesPal = 0, bytesRle = 0;
    for (uint8_t i = 0; i < nf; i++) {
      bytesPal += (uint32_t)cabs[i * 8 + 2] * 2;
-@@ -884,8 +974,8 @@ bool SdFx::load(uint16_t mv) {
+@@ -884,8 +1009,8 @@ bool SdFx::load(uint16_t mv) {
    // KB) para que el que manda sea uno solo y sea el de alla.
    if (!total || total > 192UL * 1024) { f.close(); return false; }
  
@@ -2816,7 +2891,25 @@ index 95f9347..e977dd8 100644
    f.close();
  
    // Las paletas van todas delante (y por eso caen en direccion par, que es
-@@ -929,11 +1019,11 @@ bool SdBg::load(uint8_t n, const char *dir) {
+@@ -924,16 +1049,29 @@ void SdBg::unload() {
+ 
+ bool SdBg::load(uint8_t n, const char *dir) {
+   if (loaded && id == (int16_t)n) return true;   // ya es ese: no se relee
++  if (!sdUsable()) { unload(); return false; }
++  // un errore a meta' lascia il file inservibile: si riapre da capo
++  for (uint8_t i = 0; i < 3; i++) {
++    if (loadUna(n, dir)) { sdBuona(); return true; }
++    if (sdMalata) break;
++  }
++  char d[16];
++  snprintf(d, sizeof(d), "/%s%02u", dir, n);
++  if (!sdMalata) sdGuastoIn(SDG_FORMATO, d);
++  return false;
++}
++
++bool SdBg::loadUna(uint8_t n, const char *dir) {
+   unload();
+   if (!sdUsable()) return false;
  
    char path[24];
    snprintf(path, sizeof(path), "/%s/%02u.bin", dir, n);
@@ -2830,7 +2923,7 @@ index 95f9347..e977dd8 100644
    uint16_t fw, fh;
    memcpy(&fw, cab + 4, 2);
    memcpy(&fh, cab + 6, 2);
-@@ -942,14 +1032,14 @@ bool SdBg::load(uint8_t n, const char *dir) {
+@@ -942,14 +1080,14 @@ bool SdBg::load(uint8_t n, const char *dir) {
    uint32_t bytes = (uint32_t)fw * fh * 2;
    if (f.size() < 8 + bytes) { f.close(); return false; }
  
@@ -2847,7 +2940,7 @@ index 95f9347..e977dd8 100644
        unload();
        f.close();
        return false;
-@@ -965,11 +1055,28 @@ bool SdBg::load(uint8_t n, const char *dir) {
+@@ -965,11 +1103,28 @@ bool SdBg::load(uint8_t n, const char *dir) {
    return true;
  }
  
@@ -2877,7 +2970,7 @@ index 95f9347..e977dd8 100644
    if (sdReady) {
      Serial.printf("SD montada: %llu MB\n", SD_MMC.cardSize() / (1024ULL * 1024ULL));
      SD_MMC.mkdir("/mons");
-@@ -988,10 +1095,10 @@ bool SdMon::load(int16_t dexNum, bool shiny) {
+@@ -988,10 +1143,10 @@ bool SdMon::load(int16_t dexNum, bool shiny) {
  
    char path[24];
    snprintf(path, sizeof(path), "/mons/%s%03d.bin", shiny ? "s" : "", dexNum);
@@ -2890,7 +2983,7 @@ index 95f9347..e977dd8 100644
    }
    if (!f) {
      Serial.printf("no existe %s\n", path);
-@@ -1000,8 +1107,8 @@ bool SdMon::load(int16_t dexNum, bool shiny) {
+@@ -1000,8 +1155,8 @@ bool SdMon::load(int16_t dexNum, bool shiny) {
  
    char magic[4];
    uint16_t header[4];
@@ -2901,7 +2994,7 @@ index 95f9347..e977dd8 100644
      f.close();
      return false;
    }
-@@ -1010,24 +1117,24 @@ bool SdMon::load(int16_t dexNum, bool shiny) {
+@@ -1010,24 +1165,24 @@ bool SdMon::load(int16_t dexNum, bool shiny) {
    frames = header[2];
    frameMs = header[3];
    // acota dimensiones: evita size desbordado o absurdo con archivo corrupto
@@ -2931,10 +3024,28 @@ index 95f9347..e977dd8 100644
    if (got != size) {
      Serial.printf("%s truncado (%u de %u)\n", path, got, size);
 diff --git a/sdmon.h b/sdmon.h
-index 7e37ee6..4a311c7 100644
+index 7e37ee6..315ea74 100644
 --- a/sdmon.h
 +++ b/sdmon.h
-@@ -461,4 +461,6 @@ extern bool sdPrestada;
+@@ -171,6 +171,7 @@ struct PmdMon {
+   // `rota`: abre esse arquivo, sem montar o nome nem cair em outro.
+   bool loadFile(int16_t dexNum, bool shiny, int16_t extra, char pref = 'm',
+                 const char *rota = nullptr);
++  bool loadUna(int16_t dexNum, bool shiny, int16_t extra, char pref, const char *rota, bool &riprova);
+ };
+ 
+ // Quem esta em cena na aventura (aventura.ino). Aqui e nao la porque o gerador
+@@ -211,7 +212,8 @@ struct SdBg {
+   // que lo unico que cambia entre los dos es de donde se lee y en que
+   // instancia se guarda —— y como cada instancia tiene su propio buffer, el
+   // mapa no echa de la PSRAM al fondo del combate ni al reves.
+-  bool load(uint8_t n, const char *dir = "bg");   // ya cargado ese id: no hace nada
++  bool load(uint8_t n, const char *dir = "bg");
++  bool loadUna(uint8_t n, const char *dir);   // ya cargado ese id: no hace nada
+   void unload();
+ };
+ extern SdBg bgImg;
+@@ -461,4 +463,6 @@ extern bool sdPrestada;
  // guarda en tools/auditoria.py que comprueba que ningun SD_MMC.* se cuela
  // sin pasar por aqui: "SDINFO" y "LS" ya se habian colado una vez.
  inline bool sdUsable() { return sdReady && !sdPrestada; }
