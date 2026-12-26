@@ -12,8 +12,9 @@ function daLink(){
   history.replaceState(null,'',location.pathname);
   if(!/^https:\/\/[^\s"'<>]+\/foto$/.test(u)||!/^[0-9a-f]{64}$/.test(r)){avvisa('Il link di collegamento non è completo. Ripeti la configurazione dal computer.');return}
   if(rete&&rete.u!==u&&!confirm('Sostituire il collegamento internet già presente con quello nuovo?'))return;
-  rete={u,r};localStorage.setItem(CHIAVE+'-rete',JSON.stringify(rete));
+  rete=rete?.c&&rete.u===u&&rete.r===r?rete:{u,r};localStorage.setItem(CHIAVE+'-rete',JSON.stringify(rete));
 }
+const daCorpo=b=>leggiFoto(new DataView(b,0,Math.min(92,b.byteLength)),new DataView(b,Math.min(92,b.byteLength),Math.min(170,Math.max(0,b.byteLength-92))),new DataView(b,Math.min(262,b.byteLength),Math.min(387,Math.max(0,b.byteLength-262))),b.byteLength>=887?new DataView(b,649,238):null,b.byteLength===943?new DataView(b,887,56):null);
 async function scarica(){
   if(!rete||leggendo)return;leggendo=true;const n=rete;
   try{
@@ -21,7 +22,7 @@ async function scarica(){
     if(x.status===404){erroreRete='Aspetto il primo invio del TamaPoke';return}
     if(!x.ok)throw 0;
     const b=await x.arrayBuffer(),q=Number(x.headers.get('X-Quando'))||0;
-    const f=leggiFoto(new DataView(b,0,Math.min(92,b.byteLength)),new DataView(b,Math.min(92,b.byteLength),Math.min(170,Math.max(0,b.byteLength-92))),new DataView(b,Math.min(262,b.byteLength),Math.min(387,Math.max(0,b.byteLength-262))),b.byteLength>=887?new DataView(b,649,238):null,b.byteLength===943?new DataView(b,887,56):null);
+    const f=daCorpo(b);
     erroreRete='';
     if(rete!==n)return;
     if(esempio){esempio=false;db=carica()}
@@ -50,7 +51,7 @@ function aggiornaStato(){
 }
 
 // ---------- Bluetooth
-const VERSIONE='13';
+const VERSIONE='14';
 let passi=[];
 const passo=t=>{passi.push(new Date().toLocaleTimeString('it-IT')+' '+t);passi=passi.slice(-12);const d=$('#passi');if(d)d.textContent=passi.join('\n')};
 const entro=(p,ms,t)=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(Error('tempo scaduto: '+t)),ms))]);
@@ -206,6 +207,7 @@ function bisogni(p){
 }
 function oggi(){
   const {p,squadra}=db.foto;let h=p.batt!=null&&p.batt<=20&&!p.cavo?`<p class="scarica">Il TamaPoke ha solo il ${p.batt}% di batteria: mettilo in carica.</p>`:'';
+  h+=`<button class="apri-tel" data-a="comandi">${icona(4).replace(/d="[^"]*"/,'d="M8 1h8a3 3 0 0 1 3 3v16a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V4a3 3 0 0 1 3-3Zm4 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6Zm-3 9v2h2v-2Zm4 0v2h2v-2Zm-4 4v2h2v-2Zm4 0v2h2v-2Z"')}<span><b>Telecomando</b><small>${rete?.c||esempio?'Cibo, cure e avventure a distanza':'Prenditi cura di lui anche fuori casa'}</small></span></button>`;
   h+=strisciaViaggio();
   if(p.uovo)h+=`<div class="scena"><div class="uovo"><i></i></div></div><h2 class="centro">Un uovo da scoprire</h2><p class="centro quieto">La prossima figurina è ancora qui dentro.</p>`;
   else h+=carta(p,p.dorme||p.evolve?`<p class="stato-pet">${p.evolve?'Pronto a evolversi! Tocca il pulsante sul TamaPoke':'Sta dormendo'}</p>`:'');
@@ -294,14 +296,14 @@ function diario(){
 
 const calmo=matchMedia('(prefers-reduced-motion:reduce)');
 function disegna(entra=false){
-  document.querySelectorAll('nav button').forEach(b=>b.dataset.v===(vista==='viaggio'?'oggi':vista)?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
+  document.querySelectorAll('nav button').forEach(b=>b.dataset.v===(vista==='viaggio'||vista==='comandi'?'oggi':vista)?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
   const p=db.foto?.p;document.documentElement.style.setProperty('--tinta',p&&!p.uovo?tinta(p.sp):TINTA[10]);
   const diag=!entra&&$('.diagnosi')?.open;
   const aperti=[...document.querySelectorAll('.all')].map(d=>d.open),px=$('.pagine')?.scrollLeft;
   if(!filtro.r&&db.foto)filtro.r=String((db.foto.p.regione||0)+1);
   document.body.dataset.cornice=db.app?.cornice||0;
   const v=$('#vista');v.classList.toggle('entra',entra);
-  v.innerHTML=(esempio?'<div class="gruppo prova"><button class="secondario" data-a="bustina">Apri una bustina</button><button class="secondario" data-a="fine">Esci dall’esempio</button></div>':'')+(db.foto?{oggi,dex,zaino,premi,diario,viaggio:pViaggio}[vista]():vuotoHtml());
+  v.innerHTML=(esempio?'<div class="gruppo prova"><button class="secondario" data-a="bustina">Apri una bustina</button><button class="secondario" data-a="fine">Esci dall’esempio</button></div>':'')+(db.foto?{oggi,dex,zaino,premi,diario,viaggio:pViaggio,comandi:pComandi}[vista]():vuotoHtml());
   if(vista==='diario'&&db.foto){guardaRadio();if(diag)$('.diagnosi').open=true}
   if(!entra)document.querySelectorAll('.all').forEach((d,i)=>{if(aperti[i])d.open=true});
   const pg=$('.pagine');if(pg){if(px!=null&&!entra)pg.scrollLeft=px;else{const c=pg.querySelector('[aria-pressed=true]');if(c)pg.scrollLeft=c.offsetLeft-60}}
@@ -392,6 +394,7 @@ document.addEventListener('click',async e=>{
   const g=e.target.closest('[data-fig]');if(g){scheda(+g.dataset.fig);return}
   const pp=e.target.closest('[data-p]');if(pp){foglioPremi=pp.dataset.p;disegna(true);return}
   const co=e.target.closest('[data-c]');if(co){app().cornice=+co.dataset.c;salva();disegna();return}
+  const te=e.target.closest('[data-tel]');if(te){comanda(+te.dataset.tel,+te.dataset.arg);return}
   const ta=e.target.closest('[data-t]');if(ta){tasca=+ta.dataset.t;disegna();$('.borsa')?.classList.add('nuova');return}
   const pg=e.target.closest('[data-r]');
   if(pg){filtro.r=pg.dataset.r;filtro.q='';$('#q').value='';quanti=60;document.querySelectorAll('.pagine button').forEach(b=>b.setAttribute('aria-pressed',b===pg));$('#vista').classList.add('entra');$('#lista').innerHTML=listaDex();return}
@@ -400,6 +403,10 @@ document.addEventListener('click',async e=>{
   if(a==='collega'){if(chrs)avvisa('Sei già collegato via Bluetooth: aggiorno i dati.');collega()}
   if(a==='scarica')scarica();
   if(a==='chiudi')$('#scheda').close();
+  if(a==='comandi'){vista='comandi';disegna(true);scrollTo(0,0);giraTel()}
+  if(a==='abbina')abbina();
+  if(a==='viatel')scollegaTel();
+  if(a==='svuotatel'){try{await chiama('DELETE')}catch(e){avvisa('Non sono riuscito ad annullarli.')}disegna()}
   if(a==='viaggio'){vista='viaggio';disegna(true);scrollTo(0,0)}
   if(a==='torna'){vista='oggi';disegna(true);scrollTo(0,0)}
   if(a==='premi'){vista='premi';foglioPremi='obiettivi';disegna(true);scrollTo(0,0)}
