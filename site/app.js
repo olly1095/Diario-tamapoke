@@ -51,7 +51,7 @@ function aggiornaStato(){
 }
 
 // ---------- Bluetooth
-const VERSIONE='14';
+const VERSIONE='15';
 let passi=[];
 const passo=t=>{passi.push(new Date().toLocaleTimeString('it-IT')+' '+t);passi=passi.slice(-12);const d=$('#passi');if(d)d.textContent=passi.join('\n')};
 const entro=(p,ms,t)=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(Error('tempo scaduto: '+t)),ms))]);
@@ -394,6 +394,9 @@ document.addEventListener('click',async e=>{
   const g=e.target.closest('[data-fig]');if(g){scheda(+g.dataset.fig);return}
   const pp=e.target.closest('[data-p]');if(pp){foglioPremi=pp.dataset.p;disegna(true);return}
   const co=e.target.closest('[data-c]');if(co){app().cornice=+co.dataset.c;salva();disegna();return}
+  const lo=e.target.closest('[data-lot]');if(lo){mossaLotta(+lo.dataset.lot,+lo.dataset.v||0);return}
+  const pn=e.target.closest('[data-pan]');if(pn){lotPan=pn.dataset.pan;lotOgg=0;disegna();return}
+  const su=e.target.closest('[data-su]');if(su){lotOgg=+su.dataset.su;lotPan='su';disegna();return}
   const te=e.target.closest('[data-tel]');if(te){comanda(+te.dataset.tel,+te.dataset.arg);return}
   const ta=e.target.closest('[data-t]');if(ta){tasca=+ta.dataset.t;disegna();$('.borsa')?.classList.add('nuova');return}
   const pg=e.target.closest('[data-r]');

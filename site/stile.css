@@ -308,6 +308,47 @@ input,select{min-height:48px;border:2px solid var(--linea);border-radius:14px;ba
 .t1b0{--c:#c8323c}.t1b1{--c:#2f6fc4}.t1b2{--c:#2f8148}.t2{--c:#b8458f}.t5{--c:#1c7f96}.t6{--c:#d13b62}.t4{--c:#5a4bb5}.t10{--c:#4d5673}.t8{--c:#3c7d4a}.t9{--c:#a85d17}
 .usa-tel{min-height:44px;padding:0 16px}
 .ora-tel{margin-left:8px;color:var(--quieto);font-weight:400}
+/* lotta */
+.viva.lotta{aspect-ratio:7/6;max-height:400px;width:100%}
+.lott{position:absolute;width:31%;aspect-ratio:1;border-radius:50%;border:4px solid #fff;box-shadow:0 7px 0 #0003;animation:respira 2.200s ease-in-out infinite alternate}
+.lott .arte,.medaglione .arte{width:100%;height:100%;border-radius:50%}
+.lott .arte i,.medaglione .arte i{display:none}
+.lott.lui{right:8%;top:27%;width:27%}.lott.io{left:8%;bottom:8%}
+.lott.colpo{animation:colpo .45s linear}
+.lott.giu{opacity:.25;transform:translateY(20%) scale(.85);animation:none}
+@keyframes colpo{0%,100%{transform:none}20%,60%{transform:translateX(-9px);filter:brightness(1.900)}40%,80%{transform:translateX(9px)}}
+.lott.palla{width:15%;right:14%;top:40%;background:linear-gradient(#e5484d 46%,#1f1a4d 46% 54%,#fff 54%);animation:dondola .5s ease-in-out infinite alternate}
+@keyframes dondola{from{transform:rotate(-22deg)}to{transform:rotate(22deg)}}
+.chapa{position:absolute;width:54%;padding:8px 12px 9px;border-radius:14px;background:#1f1a4de6;color:#fff;display:grid;grid-template-columns:1fr auto;gap:3px 8px;align-items:baseline}
+.chapa b{font:400 18px/1.15 Lilita,sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chapa small{font-size:13px}
+.chapa span{grid-column:1/-1;font-size:14px;font-weight:700;display:flex;justify-content:space-between}
+.chapa em{font-style:normal;background:#ffd34d;color:#1f1a4d;border-radius:6px;padding:0 6px;font-size:12px;line-height:18px}
+.chapa.sua{left:4%;top:5%}.chapa.mia{right:4%;bottom:5%}
+.lotta .targa{left:auto;right:12px;top:12px}
+.ps{grid-column:1/-1;height:9px;border-radius:5px;background:#ffffff38;overflow:hidden}
+.ps i{display:block;height:100%;border-radius:5px;background:#5fd08a;width:var(--a);animation:cala .7s ease-out}
+.ps.meta i{background:#ffd34d}.ps.poco i{background:#ff7b6e}
+@keyframes cala{from{width:var(--da)}}
+.frasi{background:var(--carta);border-radius:16px;padding:12px 16px;margin:12px 0;min-height:76px;display:grid;align-content:center;gap:2px}
+.frasi b{font:400 19px/1.25 Lilita,sans-serif}
+.frasi small{color:var(--quieto);font-size:14px}
+.mosse{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.mosse button{display:flex;align-items:center;gap:9px;min-height:70px;padding:8px 10px;border:0;border-radius:16px;background:color-mix(in srgb,var(--t) 58%,#14102f);color:#fff;text-align:left;box-shadow:var(--ombra)}
+.mosse .sim{flex:none;width:28px;height:28px;fill:#fff}
+.mosse b{display:block;font-size:16px;line-height:1.15;overflow-wrap:anywhere}
+.mosse small{font-size:13px}
+.mosse button:disabled,.posti button:disabled{opacity:.45;box-shadow:none}
+.altre{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:10px;margin-top:10px}
+.altre button{padding-inline:6px}
+.posti{display:grid;gap:8px}
+.posti button{display:flex;align-items:center;gap:12px;padding:8px 12px;border:0;border-radius:16px;background:var(--carta);color:var(--testo);text-align:left;box-shadow:var(--ombra)}
+.medaglione{flex:none;width:46px;height:46px}
+.posti b,.posti small{display:block}
+.posti small{color:var(--quieto);font-size:14px}
+.largo{width:100%;margin-top:14px}
+.vittoria{margin-top:12px}.vittoria h2{margin:10px 0 6px;text-align:center}
+.t20{--c:#3c7d4a}.t28{--c:#9a5a1e}.t29{--c:#a8323c}
 /* batteria */
 .scarica{background:var(--male);color:var(--fondo);font-weight:700;border-radius:14px;padding:11px 16px;margin-bottom:14px}
 .batt{padding:14px 16px 10px}

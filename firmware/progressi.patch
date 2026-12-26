@@ -1952,10 +1952,10 @@ index 67857af..7ff3f84 100644
  void atuSerial(const String &line) {
 diff --git a/telecomando.ino b/telecomando.ino
 new file mode 100644
-index 0000000..0b8c3ce
+index 0000000..59091b1
 --- /dev/null
 +++ b/telecomando.ino
-@@ -0,0 +1,351 @@
+@@ -0,0 +1,352 @@
 +// Telecomando: i comandi arrivati dall'app via internet (progressi_net.cpp) si
 +// eseguono qui, nel loop() e con le stesse funzioni del tocco. Niente che faccia
 +// perdere un Pokemon: liberare, scambiare, salutare e cancellare restano sulla scheda.
@@ -1963,6 +1963,7 @@ index 0000000..0b8c3ce
 +#include "progressi_foto.h"
 +#include "progressi_net.h"
 +#include "progressi_ble.h"
++#include "progressi_dati.h"
 +
 +enum : uint8_t { TR_OK = 0, TR_INUTILE = 1, TR_OCCUPATO = 2, TR_DORME = 3, TR_VIAGGIO = 4, TR_UOVO = 5, TR_NO = 7 };
 +
