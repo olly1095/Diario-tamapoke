@@ -51,7 +51,7 @@ function aggiornaStato(){
 }
 
 // ---------- Bluetooth
-const VERSIONE='20';
+const VERSIONE='21';
 let passi=[];
 const passo=t=>{passi.push(new Date().toLocaleTimeString('it-IT')+' '+t);passi=passi.slice(-12);const d=$('#passi');if(d)d.textContent=passi.join('\n')};
 const entro=(p,ms,t)=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(Error('tempo scaduto: '+t)),ms))]);
@@ -291,7 +291,7 @@ function diario(){
   return `${rullino}${gg.length>1?`<h2>L’album cresce</h2><div class="foglio">${curva(gg,[],'Figurine')}</div>`:''}<h2>I tuoi Pokémon</h2>${l.map((a,i)=>`<details class="all" style="--t:${tinta(a.sp)};--i:${Math.min(i,12)}"><summary>${figurina(a.sp,{tag:'span',shiny:a.shiny,form:a.form})}<span class="chi"><b>${esc(a.nick||nome(a.sp,a.form))}${segni(a)}</b><small>${a.titolare?'Con te adesso':a.inSquadra?'In squadra':'Fuori squadra, visto il '+giorno(a.visto)}</small></span><span class="lvl">Lv. ${a.lv.at(-1)[1]}</span></summary>${curva(a.lv,a.ev.filter(e=>e[1]==='evo').map(e=>[e[0],e[3]]),'Livello')}<ol>${a.ev.map(ev).join('')}</ol></details>`).join('')||'<p>Il primo Pokémon comparirà quando l’uovo si schiude.</p>'}
   <h2>Collegamento</h2><p class="quieto">${rete?'Internet attivo: vedi i progressi anche lontano dal TamaPoke.':'Solo Bluetooth. Per vedere i progressi anche fuori casa, <a href="internet/">configura internet dal computer</a>.'}</p><div class="gruppo"><button class="secondario" data-a="collega">Leggi via Bluetooth</button>${rete?'<button class="secondario" data-a="link">Copia link per un altro browser</button><button class="secondario" data-a="scollega">Togli internet</button>':''}</div>
   <details class="foglio diagnosi"><summary>Diagnosi Bluetooth</summary>${diagnosi()}</details>
-  <h2>Copia di sicurezza</h2><p class="quieto">La storia e le foto sono solo su questo telefono. Esportale prima di cambiarlo o di cancellare i dati di Chrome.</p><div class="gruppo"><button class="secondario" data-a="esporta">Esporta</button><button class="secondario" data-a="importa">Importa</button></div>${rete?'<p class="quieto" style="margin-top:16px">Hai cancellato la partita per sbaglio? Il server conserva anche i progressi di prima.</p><div class="gruppo"><button class="primario" data-a="recupera">Recupera partita precedente</button></div>':''}<p class="quieto" style="margin-top:20px">Firmware ${esc(db.foto.p.fw)||'sconosciuto'}</p>`;
+  <h2>Copia di sicurezza</h2><p class="quieto">La storia e le foto sono solo su questo telefono. Esportale prima di cambiarlo o di cancellare i dati di Chrome.</p><div class="gruppo"><button class="secondario" data-a="esporta">Esporta</button><button class="secondario" data-a="importa">Importa</button></div><p class="quieto" style="margin-top:20px">Firmware ${esc(db.foto.p.fw)||'sconosciuto'}</p>`;
 }
 
 const calmo=matchMedia('(prefers-reduced-motion:reduce)');
@@ -430,15 +430,6 @@ document.addEventListener('click',async e=>{
   if(a==='fine'){esempio=false;db=carica();aggiornaStato();disegna(true)}
   if(a==='altri'){quanti+=120;$('#vista').classList.remove('entra');$('#lista').innerHTML=listaDex()}
   if(a==='esporta'){const url64=b=>new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result);r.readAsDataURL(b)}),ff={},rr=[];for(const[k,v]of foto)ff[k]=await url64(v.blob);for(const[k,v]of vivi())rr.push({k,sp:v.sp,lv:v.lv,t:v.t,img:await url64(v.blob)});const u=URL.createObjectURL(new Blob([JSON.stringify({...db,immagini:ff,ricordi:rr})],{type:'application/json'})),l=document.createElement('a');l.href=u;l.download='diario-tamapoke.json';l.click();setTimeout(()=>URL.revokeObjectURL(u),5000)}
-  if(a==='recupera'){try{
-    const x=await fetch(rete.u.replace(/foto$/,'recupero'),{headers:{Authorization:'Bearer '+rete.r},cache:'no-store'});
-    if(!x.ok||!/json/.test(x.headers.get('Content-Type')||''))throw Error('Il server non ha risposto come previsto ('+x.status+').');
-    const v=await x.json(),pr=v.filter(o=>!o.attuale);
-    const vv=v.filter(o=>o.vivo);
-    if(!pr.length&&!vv.length){avvisa('Sul server ci sono solo i dati di adesso, e nessuna copia del telecomando.');return}
-    const u=URL.createObjectURL(new Blob([JSON.stringify(v)],{type:'application/json'})),l=document.createElement('a');l.href=u;l.download='recupero-tamapoke.json';l.click();setTimeout(()=>URL.revokeObjectURL(u),5000);
-    avvisa((pr.length?'Trovata una partita precedente':'Trovata una copia del telecomando')+', dati del '+new Date(Math.max(...(pr.length?pr.map(o=>o.t):vv.map(o=>o.vt)))).toLocaleString('it-IT',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+'. File salvato.');
-  }catch(e){avvisa(e instanceof TypeError?'Nessuna connessione al server.':e.message)}}
   if(a==='importa'){const i=document.createElement('input');i.type='file';i.accept='.json,application/json';i.onchange=async()=>{
     try{const d=JSON.parse(await i.files[0].text());if(d.v!==1||!d.foto?.p||!Array.isArray(d.allevati))throw 0;
       if(!esempio&&db.foto&&!confirm('Sostituire il diario di questo telefono con quello importato?'))return;
