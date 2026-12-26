@@ -58,7 +58,7 @@ async function abbina(){
         const c=new TextDecoder().decode(new Uint8Array(v.buffer,v.byteOffset+1,64));if(!/^[0-9a-f]{64}$/.test(c))throw 0;
         rete={...rete,c};localStorage.setItem(CHIAVE+'-rete',JSON.stringify(rete));tel=null;telErr='';telNoti=null;
         try{disp.gatt.disconnect()}catch{}
-        festeggia();avvisa('Abbinato! Ora lascia il TamaPoke in carica senza toccarlo: in un paio di minuti si mette in ascolto.');disegna();return;
+        festeggia();avvisa('Abbinato! Ora lascia il TamaPoke in carica senza toccarlo: si collegherà ogni pochi minuti e resterà in ascolto finché hai aperto il telecomando.');disegna();return;
       }
       if(st===3){avvisa('Hai scelto NO sul TamaPoke: niente telecomando.');return}
       if(st===0&&i>1)break;
@@ -77,7 +77,7 @@ function pComandi(){
   if(!rete?.c&&!esempio)return h+`<h2>Comandalo da dove vuoi</h2><p>Dai da mangiare, fai il bagno, usa gli strumenti e avvia le avventure anche fuori casa.</p><div class="foglio passi"><ol><li>Aggiorna il TamaPoke alla versione 1.67.12.</li><li>Accendi il suo schermo e resta vicino.</li><li>Tocca Abbina, poi SI sul TamaPoke.</li></ol></div><div class="gruppo"><button class="primario" data-a="abbina">Abbina</button></div><p class="quieto" style="margin-top:14px">Serve una volta sola. Il telefono abbinato può giocare al posto tuo, ma non può liberare, scambiare o cancellare Pokémon.</p>`;
   const ok=esempio||inAscolto(),via=!!viaggio(),dorme=p.dorme,visto=tel?.visto?Math.max(0,Math.round((tel.ora-tel.visto)/60000)):0;
   if(inLotta())return h+pLotta(lotta());
-  h+=`<div class="linea-tel ${ok?'viva-si':''}"><i></i><span><b>${ok?'In ascolto':telErr?'Non collegato':tel?'In pausa':'Mi collego…'}</b><small>${ok?'I comandi arrivano in pochi secondi':telErr?esc(telErr):tel?`Ultimo contatto ${visto<1?'poco fa':visto<120?visto+' min fa':giorno(tel.visto)}. Ascolta quando è in carica e nessuno lo tocca; a batteria, ogni 15 minuti circa.`:''}</small></span></div>`;
+  h+=`<div class="linea-tel ${ok?'viva-si':''}"><i></i><span><b>${ok?'In ascolto':telErr?'Non collegato':tel?'In pausa':'Mi collego…'}</b><small>${ok?'I comandi arrivano in pochi secondi':telErr?esc(telErr):tel?`Ultimo contatto ${visto<1?'poco fa':visto<120?visto+' min fa':giorno(tel.visto)}. Se è in carica e nessuno lo tocca si collega ogni 5 minuti circa, a batteria ogni 15. Tieni aperta questa pagina: quando si collega resta in ascolto.`:''}</small></span></div>`;
   if(p.uovo)return h+'<h2 class="centro">Un uovo da scoprire</h2><p class="centro">Potrai prendertene cura appena si schiude.</p>';
   h+=`<div class="chi-tel">${figurina(p.sp,{tag:'span',shiny:p.shiny,form:p.form})}<span><b>${esc(p.nick||nome(p.sp,p.form))}</b><small>Lv. ${p.lv}, PS ${p.ps} su ${p.psMax}${dorme?', sta dormendo':via?', in avventura':''}</small></span></div>`+bisogni(p);
   const att=new Set((tel?.coda||[]).map(c=>c.tipo+'-'+c.arg));
