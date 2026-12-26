@@ -85,7 +85,7 @@ jobs:
         with:
           name: fw
           path: site/installa/fw
-      - run: rm -rf site/installa/ota && mv site/installa/fw/ota site/installa/ota
+      - run: rm -rf site/installa/ota && mv site/installa/fw/ota site/installa/ota && for d in site/installa/ota/v*/; do cp site/installa/ota/ota.txt "$d"; done
       - uses: actions/upload-pages-artifact@v3
         with:
           name: github-pages-${{ github.run_attempt }}
