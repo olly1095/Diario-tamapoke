@@ -40,6 +40,7 @@ function leggiFoto(ds,dq,dd,dz,dv){
     viaggi={desde:dv.getUint32(2,true),cose:Array.from({length:12},(_,i)=>dv.getUint8(6+i)).map(x=>x<STRUMENTI.length?x:0),chi:Array.from({length:Math.min(12,dv.getUint8(1))},(_,i)=>c(18+i*2)).filter(ok),
       sped:e?{desde:e,item:dv.getUint8(46),chi:[0,1,2].map(i=>({sp:dv.getInt16(48+i*2,true),shiny:!!(dv.getUint8(47)>>i&1)})).filter(ok)}:null};
     if(!viaggi.chi.length)viaggi.desde=0;
+    viaggi.sd={motivo:dv.getUint8(54)&15,volte:dv.getUint8(54)>>4,mem:dv.getUint8(55)};
   }
   return{p,squadra,borsa,viaggi,ora:ds.getUint32(80,true),reg:arr(0),shiny:arr(129),visti:arr(258)};
 }

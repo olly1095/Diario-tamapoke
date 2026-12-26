@@ -51,7 +51,7 @@ function aggiornaStato(){
 }
 
 // ---------- Bluetooth
-const VERSIONE='17';
+const VERSIONE='18';
 let passi=[];
 const passo=t=>{passi.push(new Date().toLocaleTimeString('it-IT')+' '+t);passi=passi.slice(-12);const d=$('#passi');if(d)d.textContent=passi.join('\n')};
 const entro=(p,ms,t)=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(Error('tempo scaduto: '+t)),ms))]);
@@ -278,7 +278,7 @@ function vediRicordo(k){
 function diagnosi(){
   const p=db.foto.p,vecchio=!('ble'in p)||!/^1\.67\.([7-9]|\d\d)/.test(p.fw),kb='';
   return riga('App',VERSIONE)+riga('Browser',esc(/SamsungBrowser\/\d+/.exec(navigator.userAgent)?.[0]||/(Edg|OPR|Firefox|Chrome)\w*\/\d+/.exec(navigator.userAgent)?.[0]||'?')+(navigator.brave?' (Brave)':''))+riga('Android',esc(/Android (\d+)/.exec(navigator.userAgent)?.[1]||'?'))+riga('Bluetooth nel browser',navigator.bluetooth?'Disponibile':'Non disponibile')+'<div class="riga"><span>Bluetooth del telefono</span><span id="radio">…</span></div>'
-    +riga('Firmware',esc(p.fw)||'?')+riga('Bluetooth del TamaPoke',vecchio?'Serve la 1.67.7 per saperlo':['Non ancora provato','Acceso','Spento: poca memoria','Errore di avvio','Errore del servizio','Errore di annuncio'][p.ble]+kb)
+    +riga('Firmware',esc(p.fw)||'?')+(/^1\.67\.(1[6-9]|[2-9]\d)/.test(p.fw)&&db.foto.viaggi?.sd?riga('Letture della scheda SD',db.foto.viaggi.sd.volte?`${db.foto.viaggi.sd.volte}${db.foto.viaggi.sd.volte>14?'+':''} fallite (codice ${db.foto.viaggi.sd.motivo}-${db.foto.viaggi.sd.mem})`:'Tutte riuscite'):'')+riga('Bluetooth del TamaPoke',vecchio?'Serve la 1.67.7 per saperlo':['Non ancora provato','Acceso','Spento: poca memoria','Errore di avvio','Errore del servizio','Errore di annuncio'][p.ble]+kb)
     +`<p class="quieto">Ultimi tentativi</p><pre id="passi">${esc(passi.join('\n'))||'Nessuno: premi Leggi via Bluetooth.'}</pre>`;
 }
 function guardaRadio(){const f=t=>{const e=$('#radio');if(e)e.textContent=t};if(!navigator.bluetooth?.getAvailability)return f('Non verificabile');navigator.bluetooth.getAvailability().then(x=>f(x?'Visibile a Chrome':'Non visibile a Chrome'),()=>f('Non verificabile'))}
