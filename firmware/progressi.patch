@@ -1,8 +1,8 @@
 diff --git a/TamaPoke.ino b/TamaPoke.ino
-index eed0755..beb5f99 100644
+index eed0755..98e21d3 100644
 --- a/TamaPoke.ino
 +++ b/TamaPoke.ino
-@@ -26,6 +26,11 @@
+@@ -26,6 +26,12 @@
  #include "pet.h"
  #include "troca.h"
  #include "troca_radio.h"
@@ -10,20 +10,21 @@ index eed0755..beb5f99 100644
 +#include "progressi_ble.h"
 +#include "progressi_net.h"
 +#include "progressi_foto.h"
++#include "sdlee.h"
 +#endif
  #include "rede.h"        // leva 85: Wi-Fi da casa so para acertar o relogio
  #include "atualiza.h"    // leva 86: atualizar pelo Wi-Fi (firmware + cartao)
  #include "duelo.h"
-@@ -53,7 +58,7 @@
+@@ -53,7 +59,7 @@
  
  // Version del firmware. Subir este numero en cada release (y manifest.json para
  // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
 -#define FW_VERSION "1.67"
-+#define FW_VERSION "1.67.17"
++#define FW_VERSION "1.67.18"
  
  // RGB de 8 bits al 565 del panel. Arriba del todo porque una macro es
  // texto: usada antes de esta linea, el compilador no la conoce.
-@@ -818,7 +823,29 @@ void setup() {
+@@ -818,7 +824,29 @@ void setup() {
  }
  
  // carga/descarga el sprite de SD cuando cambia la especie
@@ -53,7 +54,7 @@ index eed0755..beb5f99 100644
    if (pet.speciesId == monFor && monShinyFor == pet.shiny && !sdDirty) return;
    // los ficheros recien recibidos pueden incluir un thumbs.bin nuevo, que se
    // cargaba solo en setup(): sin esto no se veia en la galeria hasta reiniciar
-@@ -858,6 +885,13 @@ void loop() {
+@@ -858,6 +886,13 @@ void loop() {
    pet.quizTick(millis());
    battleTick();  // avanza las fases del combate, si hay uno abierto
    trocaLoop();   // a troca entre placas (so faz algo com a tela aberta)
@@ -67,7 +68,16 @@ index eed0755..beb5f99 100644
    redeLoop(now); // o Wi-Fi: acerta o relogio uma vez por dia (rede_ui.ino)
  
    // O retrato do bicho que esta na tela, trazido AQUI e nao no
-@@ -1194,6 +1228,9 @@ void handleSerial() {
+@@ -1130,6 +1165,8 @@ void loop() {
+   // musica cala (tocava em laco a noite toda). Num toque a tela acende e
+   // homeMusic() a traz de volta.
+   if (passeio && (screenOff || dimStage >= 1)) musicStop();
++  // e a schermo spento tace tutto, anche a casa e in lotta: riprende al risveglio
++  audioPausa(screenOff || (dimStage >= 2 && !bt.open));
+   if (!screenOff && now - lastRender >= cadencia) {
+     lastRender = now;
+     uint32_t t0 = millis();
+@@ -1194,6 +1231,9 @@ void handleSerial() {
    if (line.length() == 0) return;
    if (sdSerialCommand(line)) return;
    if (usbMscSerialCommand(line)) return;
@@ -77,7 +87,7 @@ index eed0755..beb5f99 100644
  
    if (line.startsWith("GESTOS")) {
      String q = line.substring(6);
-@@ -2320,6 +2357,9 @@ void handleTouch() {
+@@ -2320,6 +2360,9 @@ void handleTouch() {
    if (Wire.endTransmission() != 0) return;  // no responde: se reintenta en 20 ms
    int16_t x, y;
    bool pressed = touch.getPoint(&x, &y, 1) > 0;
@@ -87,7 +97,7 @@ index eed0755..beb5f99 100644
  
    // gimnasio: cada toque cuenta al instante, sin esperar a soltar. El reloj
    // corre y hacer pasar el golpe por el detector de gestos le metia un
-@@ -2504,6 +2544,7 @@ void onSwipe(int dir) {
+@@ -2504,6 +2547,7 @@ void onSwipe(int dir) {
  }
  
  void onTap(int16_t x, int16_t y) {
@@ -95,7 +105,7 @@ index eed0755..beb5f99 100644
    // Serial.printf("TOUCH %d %d\n", x, y);  // diagnostico (silenciado: satura el log)
    if (introOpen) {              // la intro se come todo hasta que termina
      introTap(x, y);
-@@ -3643,6 +3684,7 @@ static void renderApagar() {
+@@ -3643,6 +3687,7 @@ static void renderApagar() {
  }
  
  void render() {
@@ -233,18 +243,56 @@ index 2ba0adf..1d244aa 100644
  void atuZeraResultado();
  bool atuInstalada();                  // instalou: falta reiniciar
 diff --git a/audio.cpp b/audio.cpp
-index ade169d..dddd76a 100644
+index ade169d..9f3fa05 100644
 --- a/audio.cpp
 +++ b/audio.cpp
-@@ -8,6 +8,7 @@
+@@ -8,6 +8,10 @@
  #include <Preferences.h>
  #include <FS.h>
  #include <SD_MMC.h>
 +#include "sdlee.h"
++#ifdef ESP_PLATFORM
++#include <esp_heap_caps.h>
++#endif
  
  // ---------------------------------------------------------------------------
  // Audio del TamaPoke: códec ES8311 (DAC -> amplificador PA -> altavoz) por I2S.
-@@ -265,7 +266,7 @@ static bool pcmLoad(const char *nombre, Pcm &p, int8_t id, bool loop) {
+@@ -30,6 +34,7 @@ static I2SClass i2s;
+ static bool gReady = false;
+ static bool gOn = true;
+ static bool gSleeping = false;
++static volatile bool gPausa = false;   // schermo spento: tutto fermo, e si riprende da li'
+ static QueueHandle_t gQ = nullptr;
+ 
+ // El NS4150B tarda bastante mas de 8 ms en estabilizarse tras cada apagado, asi
+@@ -40,7 +45,7 @@ static QueueHandle_t gQ = nullptr;
+ static void updateAmplifierPower() {
+   // gReady evita encenderlo en una placa donde el codec no arranco: ahi el
+   // amplificador solo aportaria siseo, porque no va a sonar nada.
+-  digitalWrite(PA, (gReady && gOn && !gSleeping) ? HIGH : LOW);
++  digitalWrite(PA, (gReady && gOn && !gSleeping && !gPausa) ? HIGH : LOW);
+ }
+ 
+ // ---- I2C del códec ----
+@@ -255,6 +260,17 @@ static int16_t pcmNext(Pcm &p) {
+   return v;
+ }
+ 
++static void pcmLibera(Pcm &p) {
++  if (gMix) xSemaphoreTake(gMix, portMAX_DELAY);
++  int16_t *v = p.s;
++  p.s = nullptr;
++  p.n = p.pos = 0;
++  p.on = false;
++  p.id = -1;
++  if (gMix) xSemaphoreGive(gMix);
++  if (v) free(v);
++}
++
+ // Lee /snd/<nombre> a la PSRAM. Se hace desde el hilo que LLAMA (el bucle
+ // principal), nunca desde la tarea de audio: la SD tarda decimas y ahi
+ // dentro eso son decimas de silencio cortado.
+@@ -265,20 +281,30 @@ static bool pcmLoad(const char *nombre, Pcm &p, int8_t id, bool loop) {
    File f = SD_MMC.open(ruta, FILE_READ);
    if (!f) return false;
    uint8_t cab[12];
@@ -253,7 +301,22 @@ index ade169d..dddd76a 100644
    uint32_t n;
    uint16_t hz;
    memcpy(&n, cab + 4, 4);
-@@ -278,7 +279,7 @@ static bool pcmLoad(const char *nombre, Pcm &p, int8_t id, bool loop) {
+   memcpy(&hz, cab + 8, 2);
+   // acota: un fichero corrupto no puede pedir una reserva absurda
+   if (!n || n > 2UL * 1024 * 1024 || hz != SAMPLE_RATE) { f.close(); return false; }
++  // prima si libera il vecchio: tenerli tutti e due un attimo poteva riempire la PSRAM
++  pcmLibera(p);
++#ifdef ESP_PLATFORM
++  // la musica non deve mai lasciare senza posto gli sprite e lo sfondo
++  if (loop && heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < n * 2 + 700000UL) {
++    Serial.println("musica saltata: poca memoria");
++    f.close();
++    return false;
++  }
++#endif
+   int16_t *nuevo = (int16_t *)ps_malloc(n * 2);
+   if (!nuevo) { f.close(); return false; }
+   uint32_t leido = 0, bytes = n * 2;
    while (leido < bytes) {
      uint32_t t = bytes - leido;
      if (t > 16384) t = 16384;
@@ -262,6 +325,66 @@ index ade169d..dddd76a 100644
        free(nuevo);
        f.close();
        return false;
+@@ -305,6 +331,7 @@ static bool pcmLoad(const char *nombre, Pcm &p, int8_t id, bool loop) {
+ static void audioTask(void *) {
+   for (;;) {
+     if (!gReady) { vTaskDelay(pdMS_TO_TICKS(50)); continue; }
++    if (gPausa) { xQueueReset(gQ); gSfx = nullptr; vTaskDelay(pdMS_TO_TICKS(30)); continue; }
+     uint8_t id;
+     if (!gSfx && xQueueReceive(gQ, &id, 0) && id < SFX_COUNT) sfxStart(id);
+     if (!gOn || gSleeping) {
+@@ -337,9 +364,14 @@ static void audioTask(void *) {
+ void musicPlay(uint8_t id) {
+   if (!gReady || !gOn || id >= MUS_COUNT) return;
+   if (gMus.id == (int8_t)id && gMus.s) { gMus.on = true; return; }  // ya es esa
++  // la chiama il disegno, a ogni quadro: se non c'e' stata, si aspetta a riprovare
++  static uint32_t fallita = 0;
++  static uint8_t quale = 255;
++  if (quale == id && fallita && millis() - fallita < 15000) return;
+   char n[10];
+   snprintf(n, sizeof(n), "m%02u.raw", id);
+-  pcmLoad(n, gMus, (int8_t)id, true);
++  quale = id;
++  fallita = pcmLoad(n, gMus, (int8_t)id, true) ? 0 : (millis() | 1);
+ }
+ 
+ void musicStop() {
+@@ -401,6 +433,22 @@ bool movePlay(uint16_t mv) {
+   return pcmLoad(n, gUno, -1, false);
+ }
+ 
++// Manca memoria per uno sprite: prima si toglie il verso gia' finito, poi la musica.
++bool audioLibera(bool anchelaMusica) {
++  const bool uno = gUno.s && !gUno.on;
++  if (uno) pcmLibera(gUno);
++  if (!anchelaMusica) return uno;
++  if (!gMus.s) return uno;
++  pcmLibera(gMus);
++  return true;
++}
++
++void audioPausa(bool si) {
++  if (gPausa == si) return;
++  gPausa = si;
++  updateAmplifierPower();
++}
++
+ bool audioOneShotBusy() { return gUno.on; }
+ 
+ void audioBegin() {
+diff --git a/audio.h b/audio.h
+index 2e4bcbb..f21b003 100644
+--- a/audio.h
++++ b/audio.h
+@@ -74,6 +74,8 @@ void sfxPlay(uint8_t id);   // encola un efecto (no bloquea el loop)
+ // se puede llamar desde el bucle de dibujo sin pensarlo.
+ void musicPlay(uint8_t id);
+ void musicStop();
++void audioPausa(bool si);           // schermo spento: silenzio, e poi si riprende
++bool audioLibera(bool anchelaMusica);  // restituisce PSRAM; true se ha liberato qualcosa
+ // Una vez, por encima de la musica. false si no sono (sin tarjeta no hay
+ // fanfarrias), para poder caer al pitido sintetizado.
+ bool jinglePlay(uint8_t id);
 diff --git a/aventura.ino b/aventura.ino
 index 74b02e6..f20dda0 100644
 --- a/aventura.ino
@@ -2005,16 +2128,19 @@ index 1855564..380394a 100644
    WiFi.setAutoReconnect(false);
    WiFi.begin(ssid, senha[0] ? senha : nullptr);
 diff --git a/rede_ui.ino b/rede_ui.ino
-index 67857af..7ff3f84 100644
+index 67857af..dc29556 100644
 --- a/rede_ui.ino
 +++ b/rede_ui.ino
-@@ -242,8 +242,14 @@ void renderRedeFuso() {
+@@ -242,8 +242,17 @@ void renderRedeFuso() {
  // o botao: verde "Nova versao: vX" quando ha, senao "Procurar versao nova"
  // (que e o mesmo acerto da hora: ele pergunta a versao na mesma conexao).
  void renderRedeVersao() {
 -  char leg[48];
 +  char leg[96];
    snprintf(leg, sizeof(leg), T(S_ATU_SUA), atuVersaoAtual());
++  uint8_t sdg[2];
++  sdDiagnosi(sdg);
++  if (sdg[0] >> 4) snprintf(leg + strlen(leg), sizeof(leg) - strlen(leg), "  SD %u-%u-%u", sdg[0] >> 4, sdg[0] & 15, sdg[1]);
 +  // l'esito dell'ultima ricerca, altrimenti un errore sembrerebbe "nessuna novita'"
 +  int chk = atuUltimaChecagem();
 +  if (chk > 0 && !redeOcupada() && atuTextoErro((AtuRes)chk)) {
@@ -2024,7 +2150,7 @@ index 67857af..7ff3f84 100644
    uint8_t tl = tallaQueCabe(leg, RD_NOVA_LEG_Y, 2, 0);
    gfx->setTextColor(CARD_SOFT);
    setSize(tl);
-@@ -852,11 +858,11 @@ void redeSerial(const String &line) {
+@@ -852,11 +861,11 @@ void redeSerial(const String &line) {
  void atuSerialEstado() {
    AtuProgresso *p = atuProgresso();
    Serial.printf("atu atual=%s nova=%s bytes=%lu rede=%d trabalhando=%d etapa=%u arq=%u/%u "
@@ -2215,10 +2341,10 @@ index 0000000..c7c3e46
 +bool ripApplica(Pet &p, const RipDati &d);   // false = il gioco non ha potuto salvare
 diff --git a/sdlee.h b/sdlee.h
 new file mode 100644
-index 0000000..abeebf9
+index 0000000..1bbafa4
 --- /dev/null
 +++ b/sdlee.h
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,17 @@
 +#pragma once
 +// Letture dalla SD che non dipendono dalla memoria del momento. Il controller della
 +// scheda scrive solo in RAM interna: leggendo dritto in PSRAM il driver deve trovarne
@@ -2229,6 +2355,7 @@ index 0000000..abeebf9
 +#include <SD_MMC.h>
 +
 +int sdLee(File &f, void *dst, uint32_t n);
++void *sdMem(size_t n);
 +File sdAbre(const char *path);   // riprova se a non rispondere e' la scheda, non se il file manca
 +
 +// L'ultimo guasto, per la diagnosi nell'app.
@@ -2236,14 +2363,15 @@ index 0000000..abeebf9
 +void sdGuasto(uint8_t motivo);
 +void sdDiagnosi(uint8_t out[2]);  // [motivo | volte << 4, memoria]
 diff --git a/sdmon.cpp b/sdmon.cpp
-index 95f9347..9a044e5 100644
+index 95f9347..bf68aff 100644
 --- a/sdmon.cpp
 +++ b/sdmon.cpp
-@@ -5,6 +5,59 @@
+@@ -5,6 +5,71 @@
  #include "pin_config.h"
  #include <FS.h>
  #include <SD_MMC.h>
 +#include "sdlee.h"
++#include "audio.h"
 +#ifdef ESP_PLATFORM
 +#include <esp_heap_caps.h>
 +#endif
@@ -2260,6 +2388,17 @@ index 95f9347..9a044e5 100644
 +#endif
 +}
 +void sdDiagnosi(uint8_t o[2]) { o[0] = (uint8_t)(sdgMotivo | sdgVolte << 4); o[1] = sdgMem; }
++
++// Memoria per la grafica: se manca, cede l'audio.
++void *sdMem(size_t n) {
++  void *p = ps_malloc(n);
++#ifdef ESP_PLATFORM
++  if (!p && audioLibera(false)) p = ps_malloc(n);
++  if (!p && audioLibera(true)) p = ps_malloc(n);
++  if (!p) sdGuasto(SDG_MEMORIA);
++#endif
++  return p;
++}
 +
 +int sdLee(File &f, void *dst, uint32_t n) {
 +#ifdef ESP_PLATFORM
@@ -2299,7 +2438,7 @@ index 95f9347..9a044e5 100644
  
  uint16_t fxGolpesEsperados = 0;   // lo rellena el sketch con MOVE_COUNT
  bool sdReady = false;
-@@ -69,7 +122,7 @@ bool PmdMon::loadAvMega(int16_t base, uint8_t forma) {
+@@ -69,7 +134,7 @@ bool PmdMon::loadAvMega(int16_t base, uint8_t forma) {
  
  bool PmdMon::loadFile(int16_t dexNum, bool shiny, int16_t extra, char pref, const char *rota) {
    unload();
@@ -2308,7 +2447,7 @@ index 95f9347..9a044e5 100644
    if (extra < 0 && dexNum < 1) return false;
  
    char path[28];
-@@ -82,20 +135,21 @@ bool PmdMon::loadFile(int16_t dexNum, bool shiny, int16_t extra, char pref, cons
+@@ -82,20 +147,20 @@ bool PmdMon::loadFile(int16_t dexNum, bool shiny, int16_t extra, char pref, cons
      snprintf(path, sizeof(path), "/mons/%c%s%03d.bin", pref,
               shiny ? "s" : "", dexNum);
    if (rota) snprintf(path, sizeof(path), "%s", rota);
@@ -2326,23 +2465,25 @@ index 95f9347..9a044e5 100644
  
    uint32_t size = f.size();
    if (size < 7 || size > 3UL * 1024 * 1024) { f.close(); return false; }
-   blob = (uint8_t *)ps_malloc(size);
+-  blob = (uint8_t *)ps_malloc(size);
 -  if (!blob || f.read(blob, size) != size || memcmp(blob, "TPK2", 4) != 0) {
-+  if (!blob) sdGuasto(SDG_MEMORIA);
++  blob = (uint8_t *)sdMem(size);
 +  if (!blob || sdLee(f, blob, size) != size || memcmp(blob, "TPK2", 4) != 0) {
      if (blob) { free(blob); blob = nullptr; }
      f.close();
      return false;
-@@ -263,7 +317,7 @@ bool SdThumbs::load() {
+@@ -262,8 +327,8 @@ bool SdThumbs::load() {
+     f.close();
      return false;
    }
-   data = (uint8_t *)ps_malloc(sz);
+-  data = (uint8_t *)ps_malloc(sz);
 -  if (!data || f.read(data, sz) != sz || memcmp(data, "TPTH", 4) != 0) {
++  data = (uint8_t *)sdMem(sz);
 +  if (!data || sdLee(f, data, sz) != sz || memcmp(data, "TPTH", 4) != 0) {
      Serial.println("thumbs.bin invalido");
      if (data) { free(data); data = nullptr; }
      f.close();
-@@ -310,7 +364,7 @@ bool sdFirmaGolpes(uint16_t n, const char *(*nome)(uint16_t)) {
+@@ -310,7 +375,7 @@ bool sdFirmaGolpes(uint16_t n, const char *(*nome)(uint16_t)) {
    uint16_t filas = 0;
    bool ok = true, fimArq = false;
    while (ok && !fimArq) {
@@ -2351,7 +2492,7 @@ index 95f9347..9a044e5 100644
      if (lidos <= 0) { fimArq = true; lidos = 1; buf[0] = 10; }   // fecha a ultima linha
      for (int b = 0; ok && b < lidos; b++) {
        char c = buf[b];
-@@ -359,20 +413,20 @@ bool SdTreinador::load(uint8_t i, uint32_t firma) {
+@@ -359,20 +424,20 @@ bool SdTreinador::load(uint8_t i, uint32_t firma) {
    uint8_t cab[12], e[8];
    uint32_t fi = 0, off = 0;
    uint16_t np = 0, nr = 0;
@@ -2370,13 +2511,14 @@ index 95f9347..9a044e5 100644
    // A assinatura da entrada: o SEU indice.
    ok = ok && e[0] == i && e[1] && e[2] && np && np <= 256 && nr;
    const uint32_t tam = 2UL * np + nr;
-   if (ok) blob = (uint8_t *)ps_malloc(tam);
+-  if (ok) blob = (uint8_t *)ps_malloc(tam);
 -  ok = ok && blob && f.read(blob, tam) == (int)tam;
++  if (ok) blob = (uint8_t *)sdMem(tam);
 +  ok = ok && blob && sdLee(f, blob, tam) == (int)tam;
    if (f) f.close();
    if (!ok) {
      unload();
-@@ -404,13 +458,13 @@ bool SdTira::load(uint8_t g) {
+@@ -404,13 +469,13 @@ bool SdTira::load(uint8_t g) {
    if (!sdUsable()) return false;
    File f = SD_MMC.open(path, FILE_READ);
    uint8_t cab[8];
@@ -2392,7 +2534,7 @@ index 95f9347..9a044e5 100644
    // Quanto cabe: cada cabecalho lido duas vezes (o tamanho, depois o
    // desenho). Sao no maximo 32 de 8 bytes: barato.
    uint32_t total = 0, tam[SDTIRA_MAX] = { 0 };
-@@ -418,7 +472,7 @@ bool SdTira::load(uint8_t g) {
+@@ -418,7 +483,7 @@ bool SdTira::load(uint8_t g) {
      if (!offs[i]) continue;
      uint8_t e[8];
      uint16_t np, nr;
@@ -2401,7 +2543,15 @@ index 95f9347..9a044e5 100644
      memcpy(&np, e + 4, 2);
      memcpy(&nr, e + 6, 2);
      // A ASSINATURA: a entrada diz de que grupo e de que indice e.
-@@ -433,8 +487,8 @@ bool SdTira::load(uint8_t g) {
+@@ -426,15 +491,15 @@ bool SdTira::load(uint8_t g) {
+     tam[i] = 2UL * np + nr;
+     total += (tam[i] + 1) & ~1UL;
+   }
+-  if (ok && total) blob = (uint8_t *)ps_malloc(total);
++  if (ok && total) blob = (uint8_t *)sdMem(total);
+   ok = ok && blob;
+   uint32_t p = 0;
+   for (uint8_t i = 0; ok && i < K; i++) {
      if (!offs[i]) continue;
      uint8_t e[8];
      uint16_t np, nr;
@@ -2412,7 +2562,7 @@ index 95f9347..9a044e5 100644
      memcpy(&np, e + 4, 2);
      memcpy(&nr, e + 6, 2);
      arts[i].w = e[2];
-@@ -476,16 +530,16 @@ static bool porLeBloco(SdPor &p, File &f, uint8_t ran) {
+@@ -476,16 +541,16 @@ static bool porLeBloco(SdPor &p, File &f, uint8_t ran) {
    Art *caras = p.caras;
    auto unload = [&]() { p.unload(); };
    uint8_t nu = 0;
@@ -2433,16 +2583,18 @@ index 95f9347..9a044e5 100644
    uint32_t bytesPal = 0, bytesRle = 0;
    for (uint8_t i = 0; i < nu; i++) {
      bytesPal += (uint32_t)cabs[i * 8 + 2] * 2;
-@@ -499,7 +553,7 @@ static bool porLeBloco(SdPor &p, File &f, uint8_t ran) {
+@@ -498,8 +563,8 @@ static bool porLeBloco(SdPor &p, File &f, uint8_t ran) {
+   // Seis caras de 40x40 dao uns 9 KB, entao 128 KB e folga enorme.
    if (!total || total > 128UL * 1024) { return false; }
  
-   blob = (uint8_t *)ps_malloc(total);
+-  blob = (uint8_t *)ps_malloc(total);
 -  if (!blob || f.read(blob, total) != (int)total) { unload(); return false; }
++  blob = (uint8_t *)sdMem(total);
 +  if (!blob || sdLee(f, blob, total) != (int)total) { unload(); return false; }
  
    // As paletas vao todas na frente (e por isso caem em endereco par, que
    // e o que deixa le-las como u16 sem copiar); os RLE atras.
-@@ -530,7 +584,7 @@ bool SdPor::load(uint16_t d, bool sh) {
+@@ -530,7 +595,7 @@ bool SdPor::load(uint16_t d, bool sh) {
    if (!f) return false;
  
    uint8_t cab[8];
@@ -2451,7 +2603,7 @@ index 95f9347..9a044e5 100644
    uint16_t cuenta;
    memcpy(&cuenta, cab + 4, 2);
    uint8_t ran = cab[6];
-@@ -559,7 +613,7 @@ bool SdPor::load(uint16_t d, bool sh) {
+@@ -559,7 +624,7 @@ bool SdPor::load(uint16_t d, bool sh) {
    // Dois deslocamentos por especie: normal e shiny, nesta ordem.
    uint32_t off = 0;
    uint32_t ranura = (uint32_t)d * 2 + (sh ? 1 : 0);
@@ -2460,7 +2612,7 @@ index 95f9347..9a044e5 100644
      f.close();
      return false;
    }
-@@ -567,7 +621,7 @@ bool SdPor::load(uint16_t d, bool sh) {
+@@ -567,7 +632,7 @@ bool SdPor::load(uint16_t d, bool sh) {
    // melhor a cara certa na cor errada do que cara nenhuma.
    if (!off && sh) {
      if (!f.seek(8 + 4UL * ((uint32_t)d * 2)) ||
@@ -2469,7 +2621,7 @@ index 95f9347..9a044e5 100644
        f.close();
        return false;
      }
-@@ -604,10 +658,10 @@ void SdTonto::load(uint16_t d, bool sh) {
+@@ -604,10 +669,10 @@ void SdTonto::load(uint16_t d, bool sh) {
    uint8_t cab[8], e[12];
    uint16_t n = 0, de = 0, rl = 0;
    uint32_t off = 0;
@@ -2482,16 +2634,18 @@ index 95f9347..9a044e5 100644
    if (ok) {
      memcpy(&de, e, 2);
      memcpy(&rl, e + 8, 2);
-@@ -617,7 +671,7 @@ void SdTonto::load(uint16_t d, bool sh) {
+@@ -616,8 +681,8 @@ void SdTonto::load(uint16_t d, bool sh) {
+   }
    if (ok) {
      const uint32_t pal = (uint32_t)e[6] * 2, total = pal + rl;
-     blob = (uint8_t *)ps_malloc(total);
+-    blob = (uint8_t *)ps_malloc(total);
 -    if (blob && f.read(blob, total) == total) {
++    blob = (uint8_t *)sdMem(total);
 +    if (blob && sdLee(f, blob, total) == total) {
        art.w = e[4];
        art.h = e[5];
        art.pal = (const uint16_t *)blob;
-@@ -642,7 +696,7 @@ bool SdPor::loadMega(uint16_t base, uint8_t forma, bool sh) {
+@@ -642,7 +707,7 @@ bool SdPor::loadMega(uint16_t base, uint8_t forma, bool sh) {
    uint8_t cab[18];
    uint16_t d;
    uint32_t offs[2];
@@ -2500,25 +2654,31 @@ index 95f9347..9a044e5 100644
    memcpy(&d, cab + 6, 2);
    memcpy(offs, cab + 10, 8);
    uint32_t off = offs[sh ? 1 : 0];
-@@ -699,7 +753,7 @@ bool SdAnim::load(uint16_t mv, const char *nome, bool deRival, uint8_t hit_) {
+@@ -697,9 +762,9 @@ bool SdAnim::load(uint16_t mv, const char *nome, bool deRival, uint8_t hit_) {
+   if (!f) return false;
+   uint32_t sz = (uint32_t)f.size();
    if (sz < 16 || sz > SDANIM_MAX_B) { f.close(); return false; }
-   uint8_t *b = (uint8_t *)ps_malloc(sz);
+-  uint8_t *b = (uint8_t *)ps_malloc(sz);
++  uint8_t *b = (uint8_t *)sdMem(sz);
    if (!b) { f.close(); return false; }
 -  bool lido = (uint32_t)f.read(b, sz) == sz;
 +  bool lido = (uint32_t)sdLee(f, b, sz) == sz;
    f.close();
    if (!lido) { free(b); return false; }
  
-@@ -768,7 +822,7 @@ bool SdClima::load(uint8_t qual) {
+@@ -766,9 +831,9 @@ bool SdClima::load(uint8_t qual) {
+   if (!f) return false;
+   uint32_t sz = (uint32_t)f.size();
    if (sz < 16 || sz > SDCLIMA_MAX_B) { f.close(); return false; }
-   uint8_t *b = (uint8_t *)ps_malloc(sz);
+-  uint8_t *b = (uint8_t *)ps_malloc(sz);
++  uint8_t *b = (uint8_t *)sdMem(sz);
    if (!b) { f.close(); return false; }
 -  bool lido = (uint32_t)f.read(b, sz) == sz;
 +  bool lido = (uint32_t)sdLee(f, b, sz) == sz;
    f.close();
    if (!lido) { free(b); return false; }
  
-@@ -826,7 +880,7 @@ bool SdFx::load(uint16_t mv) {
+@@ -826,7 +891,7 @@ bool SdFx::load(uint16_t mv) {
  
    uint8_t cab[8];
    uint16_t cuenta;
@@ -2527,7 +2687,7 @@ index 95f9347..9a044e5 100644
    memcpy(&cuenta, cab + 4, 2);
    // La cuenta tiene que ser EXACTAMENTE la de la tabla embarcada, no
    // solo "mayor que el indice". fx.bin se indexa por numero de golpe, y
-@@ -852,17 +906,17 @@ bool SdFx::load(uint16_t mv) {
+@@ -852,17 +917,17 @@ bool SdFx::load(uint16_t mv) {
    if (mv >= cuenta) { f.close(); return false; }
  
    uint32_t off = 0;
@@ -2548,16 +2708,18 @@ index 95f9347..9a044e5 100644
    uint32_t bytesPal = 0, bytesRle = 0;
    for (uint8_t i = 0; i < nf; i++) {
      bytesPal += (uint32_t)cabs[i * 8 + 2] * 2;
-@@ -885,7 +939,7 @@ bool SdFx::load(uint16_t mv) {
+@@ -884,8 +949,8 @@ bool SdFx::load(uint16_t mv) {
+   // KB) para que el que manda sea uno solo y sea el de alla.
    if (!total || total > 192UL * 1024) { f.close(); return false; }
  
-   blob = (uint8_t *)ps_malloc(total);
+-  blob = (uint8_t *)ps_malloc(total);
 -  if (!blob || f.read(blob, total) != (int)total) { unload(); f.close(); return false; }
++  blob = (uint8_t *)sdMem(total);
 +  if (!blob || sdLee(f, blob, total) != (int)total) { unload(); f.close(); return false; }
    f.close();
  
    // Las paletas van todas delante (y por eso caen en direccion par, que es
-@@ -929,11 +983,11 @@ bool SdBg::load(uint8_t n, const char *dir) {
+@@ -929,11 +994,11 @@ bool SdBg::load(uint8_t n, const char *dir) {
  
    char path[24];
    snprintf(path, sizeof(path), "/%s/%02u.bin", dir, n);
@@ -2571,7 +2733,15 @@ index 95f9347..9a044e5 100644
    uint16_t fw, fh;
    memcpy(&fw, cab + 4, 2);
    memcpy(&fh, cab + 6, 2);
-@@ -949,7 +1003,7 @@ bool SdBg::load(uint8_t n, const char *dir) {
+@@ -942,14 +1007,14 @@ bool SdBg::load(uint8_t n, const char *dir) {
+   uint32_t bytes = (uint32_t)fw * fh * 2;
+   if (f.size() < 8 + bytes) { f.close(); return false; }
+ 
+-  pix = (uint16_t *)ps_malloc(bytes);
++  pix = (uint16_t *)sdMem(bytes);
+   if (!pix) { Serial.println("sin PSRAM para el fondo"); f.close(); return false; }
+   // Por trozos y no de una: 434 KB de golpe se atraganta en algunas tarjetas.
+   uint32_t leido = 0;
    while (leido < bytes) {
      uint32_t trozo = bytes - leido;
      if (trozo > 32768) trozo = 32768;
@@ -2580,7 +2750,7 @@ index 95f9347..9a044e5 100644
        unload();
        f.close();
        return false;
-@@ -965,11 +1019,26 @@ bool SdBg::load(uint8_t n, const char *dir) {
+@@ -965,11 +1030,26 @@ bool SdBg::load(uint8_t n, const char *dir) {
    return true;
  }
  
@@ -2608,7 +2778,7 @@ index 95f9347..9a044e5 100644
    if (sdReady) {
      Serial.printf("SD montada: %llu MB\n", SD_MMC.cardSize() / (1024ULL * 1024ULL));
      SD_MMC.mkdir("/mons");
-@@ -1000,8 +1069,8 @@ bool SdMon::load(int16_t dexNum, bool shiny) {
+@@ -1000,8 +1080,8 @@ bool SdMon::load(int16_t dexNum, bool shiny) {
  
    char magic[4];
    uint16_t header[4];
@@ -2619,7 +2789,7 @@ index 95f9347..9a044e5 100644
      f.close();
      return false;
    }
-@@ -1010,12 +1079,12 @@ bool SdMon::load(int16_t dexNum, bool shiny) {
+@@ -1010,24 +1090,24 @@ bool SdMon::load(int16_t dexNum, bool shiny) {
    frames = header[2];
    frameMs = header[3];
    // acota dimensiones: evita size desbordado o absurdo con archivo corrupto
@@ -2634,7 +2804,12 @@ index 95f9347..9a044e5 100644
      f.close();
      return false;
    }
-@@ -1027,7 +1096,7 @@ bool SdMon::load(int16_t dexNum, bool shiny) {
+ 
+   uint32_t size = (uint32_t)w * h * frames;
+-  data = (uint8_t *)ps_malloc(size);
++  data = (uint8_t *)sdMem(size);
+   if (!data) {
+     Serial.println("sin PSRAM para el sprite");
      f.close();
      return false;
    }
