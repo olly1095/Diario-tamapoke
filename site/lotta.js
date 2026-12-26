@@ -69,7 +69,7 @@ function pLotta(l){
 // I pulsanti per cominciare, nella schermata del telecomando.
 function iniziaLotta(att,fermo){
   const l=lotta();if(esempio||!tel)return'';
-  if(!l)return '<h2>Lotte</h2><p class="quieto">Per lottare da qui serve il firmware 1.67.13. Se lo hai già, aspetta che il TamaPoke sia in ascolto.</p>';
+  if(!l)return '<h2>Lotte</h2><p class="quieto">Le lotte a distanza sono sospese: davano problemi alla grafica del gioco. Torneranno quando saranno sicure.</p>';
   const v=[[20,l.aspetta?'Affronta chi ti aspetta':'Cerca nell’erba',l.aspetta||l.caccia],[28,`Allenatore ${l.quale+1} di 3`,l.allenatore],[29,'Sfida il capopalestra',l.capo]].filter(x=>x[0]===20||x[2]);
   return `<h2>Lotte</h2>${l.puo?'':'<p class="quieto">Adesso è troppo stanco o ferito per lottare: curalo o fallo riposare.</p>'}<div class="tasti">${v.map(([t,n,ok])=>`<button class="tasto t${t}" data-tel="${t}" data-arg="0" ${fermo||!l.puo||!ok||!inAscolto()?'disabled':''}>${t===20?simbolo(4):simbolo(l.tipoPal||7)}<b>${n}</b>${att.has(t+'-0')?'<em>In attesa</em>':''}</button>`).join('')}${l.infermiera?`<button class="tasto t6" data-tel="11" data-arg="0" ${fermo?'disabled':''}>${faccia([6])}<b>Cura tutta la squadra</b></button>`:''}</div>${!l.caccia&&!l.aspetta&&l.tra?`<p class="quieto">Potrai cercare di nuovo tra circa ${Math.max(1,Math.ceil(l.tra/60))} min.</p>`:''}${inAscolto()?'':'<p class="quieto">Le lotte partono solo quando il TamaPoke è in ascolto.</p>'}`;
 }
