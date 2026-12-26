@@ -1,5 +1,5 @@
 diff --git a/TamaPoke.ino b/TamaPoke.ino
-index eed0755..ba5eba4 100644
+index eed0755..beb5f99 100644
 --- a/TamaPoke.ino
 +++ b/TamaPoke.ino
 @@ -26,6 +26,11 @@
@@ -19,7 +19,7 @@ index eed0755..ba5eba4 100644
  // Version del firmware. Subir este numero en cada release (y manifest.json para
  // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
 -#define FW_VERSION "1.67"
-+#define FW_VERSION "1.67.16"
++#define FW_VERSION "1.67.17"
  
  // RGB de 8 bits al 565 del panel. Arriba del todo porque una macro es
  // texto: usada antes de esta linea, el compilador no la conoce.
@@ -104,10 +104,24 @@ index eed0755..ba5eba4 100644
      if (!timeLeft(apagarUntil)) {
        apagarUntil = 0;
 diff --git a/atualiza.cpp b/atualiza.cpp
-index 17f3fbd..1f24f54 100644
+index 17f3fbd..d72a88f 100644
 --- a/atualiza.cpp
 +++ b/atualiza.cpp
-@@ -344,7 +344,12 @@ AtuRes atuChecaVersao(AtuFonte &net, const char *atual, AtuLista *m) {
+@@ -333,18 +333,26 @@ static bool baixaTexto(AtuFonte &net, const char *url, char *buf, size_t cap, si
+ // (na RAM, some ao reiniciar). Com ele, a lista e <url>ota.txt e cada
+ // arquivo e <url><nome>, sem a tag.
+ static char gServidor[96] = "";
++static char gServidorBase[96] = "";   // quello configurato: a ogni ricerca si riparte da qui
+ void atuDefineServidor(const char *url) {
+   snprintf(gServidor, sizeof(gServidor), "%s", url ? url : "");
++  strcpy(gServidorBase, gServidor);
+ }
+ const char *atuServidor() { return gServidor; }
+ 
+ AtuRes atuChecaVersao(AtuFonte &net, const char *atual, AtuLista *m) {
+   if (!memoria()) return ATU_ERRO_LISTA;
++  strcpy(gServidor, gServidorBase);
+   size_t n;
    char lista[128];
    if (gServidor[0]) snprintf(lista, sizeof(lista), "%sota.txt", gServidor);
    else snprintf(lista, sizeof(lista), "%s", ATU_URL_LISTA);
@@ -121,7 +135,7 @@ index 17f3fbd..1f24f54 100644
    if (!atuLeLista(gTxt, n, m)) return ATU_ERRO_LISTA;
    return atuComparaVersao(m->versao, atual) > 0 ? ATU_OK : ATU_EM_DIA;
  }
-@@ -749,6 +754,8 @@ static AtuProgresso gProg;
+@@ -749,6 +757,8 @@ static AtuProgresso gProg;
  static AtuRes gUltimo = ATU_OK;
  static bool gTemUltimo = false;
  static bool gInstalada = false;
@@ -130,7 +144,7 @@ index 17f3fbd..1f24f54 100644
  
  const char *atuVersaoAtual() { return gAtual; }
  bool atuDisponivel() { return gNova[0] && atuComparaVersao(gNova, gAtual) > 0; }
-@@ -760,6 +767,8 @@ AtuProgresso *atuProgresso() { return &gProg; }
+@@ -760,6 +770,8 @@ AtuProgresso *atuProgresso() { return &gProg; }
  AtuRes atuUltimoResultado() { return gTemUltimo ? gUltimo : ATU_OK; }
  void atuZeraResultado() { gTemUltimo = false; }
  bool atuInstalada() { return gInstalada; }
@@ -139,7 +153,7 @@ index 17f3fbd..1f24f54 100644
  
  static void guardaNova(const char *v, uint32_t bytes) {
    strncpy(gNova, v, sizeof(gNova) - 1);
-@@ -778,6 +787,7 @@ static void guardaNova(const char *v, uint32_t bytes) {
+@@ -778,6 +790,7 @@ static void guardaNova(const char *v, uint32_t bytes) {
  }
  
  static void registraChecagem(AtuRes r) {
@@ -147,7 +161,7 @@ index 17f3fbd..1f24f54 100644
    if (r == ATU_OK) {
      uint64_t b = gLista->fwTam;
      for (int i = 0; i < gLista->n; i++) b += gLista->arq[i].tam;
-@@ -811,6 +821,8 @@ bool atuTrabalhoAcabou(AtuRes *r) {
+@@ -811,6 +824,8 @@ bool atuTrabalhoAcabou(AtuRes *r) {
  #include <esp_heap_caps.h>
  #include <Update.h>
  #include <esp_ota_ops.h>
@@ -156,7 +170,7 @@ index 17f3fbd..1f24f54 100644
  
  // Os certificados raiz que o nucleo ja traz (o pacote "full" do IDF):
  // conferimos de verdade o github.com, sem guardar certificado nosso que
-@@ -827,7 +839,10 @@ class FonteHttps : public AtuFonte {
+@@ -827,7 +842,10 @@ class FonteHttps : public AtuFonte {
    bool aberto = false;
  
   public:
@@ -168,7 +182,7 @@ index 17f3fbd..1f24f54 100644
    bool abre(const char *url, int32_t *tam) override {
      fecha();
      http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-@@ -840,7 +855,24 @@ class FonteHttps : public AtuFonte {
+@@ -840,7 +858,24 @@ class FonteHttps : public AtuFonte {
      http.setReuse(false);
      bool seguro = strncmp(url, "https://", 8) == 0;
      if (!http.begin(seguro ? (NetworkClient &)cli : plano, url)) return false;
@@ -269,6 +283,20 @@ index 74b02e6..f20dda0 100644
  // true se o toque era da aventura (o resto do jogo nao o ve).
  bool aventuraTap(int16_t x, int16_t y) {
    if (avFase == 0) {
+diff --git a/pet.h b/pet.h
+index b064fb1..6ec4778 100644
+--- a/pet.h
++++ b/pet.h
+@@ -461,7 +461,9 @@ struct SvAtiv {
+ };
+ static_assert(sizeof(SvAtiv) == 68, "SvAtiv mudou: suba a versao e converta");
+ 
++struct RipDati;
+ class Pet {
++  friend bool ripApplica(Pet &, const RipDati &);   // ripristino.cpp
+ public:
+   SvAtiv ativ;
+   static uint8_t expMeta(uint8_t item);              // 0 = nao e megapedra
 diff --git a/progressi_ble.cpp b/progressi_ble.cpp
 new file mode 100644
 index 0000000..8a7c409
@@ -2010,6 +2038,181 @@ index 67857af..7ff3f84 100644
  }
  
  void atuSerial(const String &line) {
+diff --git a/ripristino.cpp b/ripristino.cpp
+new file mode 100644
+index 0000000..78ad703
+--- /dev/null
++++ b/ripristino.cpp
+@@ -0,0 +1,127 @@
++#include "ripristino.h"
++
++#include <string.h>
++
++#include "abilities.h"
++#include "gyms.h"
++#include "pet.h"
++
++static uint32_t crc32r(const uint8_t *p, size_t n) {
++  uint32_t c = 0xFFFFFFFFu;
++  while (n--) {
++    c ^= *p++;
++    for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
++  }
++  return ~c;
++}
++
++static bool monValido(const uint8_t *b) {
++  StoredMon m;
++  memcpy((void *)&m, b, sizeof(m));
++  if (m.species < 1 || m.species > DEX_COUNT || m.item >= ITEM_COUNT || m.ball >= ITEM_COUNT) return false;
++  for (int i = 0; i < 4; i++) if (m.moves[i] >= MOVE_COUNT) return false;
++  return Pet::levelOf(m) <= LEVEL_CAP;
++}
++
++bool ripValido(const RipFile &f) {
++  const RipDati &d = f.d;
++  if (f.magic != RIP_MAGIC || f.lun != sizeof(RipDati) || f.crc != crc32r((const uint8_t *)&d, sizeof(d))) return false;
++  if (d.versione != 1 || d.regione >= REGION_COUNT || d.maxRegione >= REGION_COUNT || d.titolare >= TEAM_SLOTS ||
++      d.nBox > RIP_BOX || d.nNuovi > RIP_NUOVI || d.nBorsa != ITEM_COUNT ||
++      d.nBox + d.nNuovi > BANK_SLOTS)
++    return false;
++  bool principale = false;
++  static const uint8_t vuoto[2] = { 0, 0 };
++  for (uint8_t i = 0; i < TEAM_SLOTS; i++) {
++    if (!memcmp(d.squadra[i] + offsetof(StoredMon, species), vuoto, 2)) continue;
++    if (!monValido(d.squadra[i])) return false;
++    if (i == d.titolare) principale = true;
++  }
++  for (uint8_t i = 0; i < d.nBox; i++) if (!monValido(d.box[i])) return false;
++  for (uint8_t i = 0; i < d.nNuovi; i++)
++    if (d.nuovi[i].dex < 1 || d.nuovi[i].dex > DEX_COUNT || !d.nuovi[i].livello || d.nuovi[i].livello > LEVEL_CAP) return false;
++  return principale;
++}
++
++bool ripApplica(Pet &p, const RipDati &d) {
++  // via la partita di adesso: squadre, box aperto e tutto quello che era in corso
++  p.avDesde = 0;
++  p.ativ = SvAtiv();
++  p.ceremony = CER_NONE;
++  p.sleeping = false;
++  p.starterPick = false;
++  p.legacyDex = 0;
++  p.legacyMove = 0;
++  p.legacyItem = 0;
++  p.cacaDex = 0;
++  p.wildClear();
++  for (uint8_t r = 0; r < REGION_COUNT; r++) {
++    p.badgesIn[r] = 0;
++    p.mainSlotIn[r] = 0;
++    for (uint8_t i = 0; i < TEAM_SLOTS; i++) p.teamsIn[r][i] = StoredMon();
++  }
++  for (uint8_t i = 0; i < BANK_SLOTS; i++) p.bank[i] = StoredMon();
++  p.boxOpen = 0;
++  p.region = p.teamRegion = d.regione;
++  p.maxRegion = d.maxRegione;
++  p.visitedMask = d.visitate;
++  p.badges = p.badgesIn[d.regione] = d.medaglie;
++  p.gymTrainers = d.palestraGuide;
++  p.fullness = d.cibo; p.joy = d.gioia; p.energy = d.energia; p.hygiene = d.igiene;
++  p.poops = 0;
++  p.weight = 0;
++  p.careMistakes = d.sviste;
++  p.evoCount = d.evoluzioni;
++  p.ageMinutes = d.eta;
++  p.finalAge = 0;
++  p.introDone = true;
++  p.playerGirl = d.ragazza != 0;
++
++  for (uint8_t i = 0; i < TEAM_SLOTS; i++) memcpy((void *)&p.team[i], d.squadra[i], sizeof(StoredMon));
++  p.mainSlot = d.titolare;
++  if (!p.cargaDelHueco(d.titolare)) return false;
++  for (uint8_t i = 0; i < d.nBox; i++) memcpy((void *)&p.bank[i], d.box[i], sizeof(StoredMon));
++  p.save();
++
++  // di questi restano specie e livello: li rifa' il gioco, come appena catturati
++  for (uint8_t i = 0; i < d.nNuovi; i++)
++    if (p.catchMon((int16_t)d.nuovi[i].dex, d.nuovi[i].livello, false, ABIL_OF[d.nuovi[i].dex][0]) == CATCH_FULL) return false;
++
++  memcpy(p.bag, d.borsa, ITEM_COUNT);
++  memset(p.tms, 0, sizeof(p.tms));
++  for (uint8_t i = 0; i < d.mt; i++) {
++    const int16_t t = p.rollTM(gymAt(d.regione, i).type);
++    if (t >= 0) p.giveTM((uint16_t)t);
++  }
++  for (size_t i = 0; i < sizeof(p.dexReg); i++) {
++    p.dexReg[i] = d.registrati[i];
++    p.dexShinyReg[i] = d.shiny[i];
++    p.dexSeen[i] = d.visti[i];
++  }
++  p.registraOsQueTem();
++  p.wins = d.vittorie;
++  p.caught = d.catture;
++  p.medals = p.medalPaid = d.traguardi;   // gia' pagati allora
++  p.newMedal = 0;
++  p.totalMedals = d.traguardiTot;
++  p.streak = d.serie;
++  p.bestStreak = d.serieMax;
++  p.lastCareDay = d.ultimaCura;
++  p.lastMilestone = 0;
++  if (d.spedDa && Pet::expMeta(d.spedPietra)) {
++    uint8_t soma = 0;
++    for (uint8_t k = 0; k < 3; k++) {
++      uint16_t lv = 1;
++      for (uint8_t i = 0; i < BANK_SLOTS; i++)
++        if (p.bank[i].species == d.spedDex[k]) lv = Pet::levelOf(p.bank[i]);
++      soma = (uint8_t)(soma + Pet::expNota(d.spedDex[k], lv, d.spedPietra));
++      p.ativ.dex[k] = d.spedDex[k];
++    }
++    p.ativ.item = d.spedPietra;
++    p.ativ.ganho = Pet::expGanho(soma);
++    p.ativ.desde = d.spedDa;
++  }
++  p.healAll();
++  p.save();
++  return !p.guardadoFallo;
++}
+diff --git a/ripristino.h b/ripristino.h
+new file mode 100644
+index 0000000..c7c3e46
+--- /dev/null
++++ b/ripristino.h
+@@ -0,0 +1,36 @@
++#pragma once
++// Rimette una partita da /diario/ripristino.bin (lo prepara l'app o chi recupera i dati).
++// Si applica solo dopo un si' sullo schermo; il file si mette da parte a cose fatte.
++#include <stdint.h>
++#include <stddef.h>
++#include "party.h"
++#include "dex.h"
++#include "items.h"
++
++class Pet;
++
++#define RIP_MAGIC 0x49525054u   // "TPRI"
++#define RIP_BOX 14
++#define RIP_NUOVI 16
++
++struct __attribute__((packed)) RipDati {
++  uint8_t versione, regione, maxRegione, titolare;
++  uint16_t visitate;
++  uint8_t medaglie, palestraGuide;         // medaglie della regione, allenatori battuti
++  uint8_t cibo, gioia, energia, igiene;
++  uint8_t sviste, evoluzioni, ragazza, mt;  // mt: quante MT dei capipalestra ridare
++  uint32_t eta, vittorie, traguardi, ultimaCura;
++  uint16_t traguardiTot, serie, serieMax, catture;
++  uint32_t spedDa;
++  uint8_t spedPietra, nBox, nNuovi, nBorsa;
++  int16_t spedDex[3];
++  uint8_t squadra[TEAM_SLOTS][sizeof(StoredMon)];
++  uint8_t box[RIP_BOX][sizeof(StoredMon)];  // copie esatte
++  struct __attribute__((packed)) { uint16_t dex, livello; } nuovi[RIP_NUOVI];   // solo specie e livello
++  uint8_t borsa[256];
++  uint8_t registrati[DEX_REG_BYTES], shiny[DEX_REG_BYTES], visti[DEX_REG_BYTES];
++};
++struct __attribute__((packed)) RipFile { uint32_t magic, lun, crc; RipDati d; };
++
++bool ripValido(const RipFile &f);
++bool ripApplica(Pet &p, const RipDati &d);   // false = il gioco non ha potuto salvare
 diff --git a/sdlee.h b/sdlee.h
 new file mode 100644
 index 0000000..abeebf9
@@ -2453,10 +2656,10 @@ index 7e37ee6..4a311c7 100644
  extern bool sdDirty;  // true tras recibir archivos: recargar sprite
 diff --git a/telecomando.ino b/telecomando.ino
 new file mode 100644
-index 0000000..7336dee
+index 0000000..819fcf8
 --- /dev/null
 +++ b/telecomando.ino
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,181 @@
 +// Telecomando: i comandi arrivati dall'app via internet (progressi_net.cpp) si
 +// eseguono qui, nel loop() e con le stesse funzioni del tocco. Niente che faccia
 +// perdere un Pokemon: liberare, scambiare, salutare e cancellare restano sulla scheda.
@@ -2464,6 +2667,8 @@ index 0000000..7336dee
 +#include "progressi_foto.h"
 +#include "progressi_net.h"
 +#include "progressi_ble.h"
++#include "ripristino.h"
++#include "sdlee.h"
 +
 +enum : uint8_t { TR_OK = 0, TR_INUTILE = 1, TR_OCCUPATO = 2, TR_DORME = 3, TR_VIAGGIO = 4, TR_UOVO = 5, TR_NO = 7 };
 +
@@ -2518,7 +2723,79 @@ index 0000000..7336dee
 +  return TR_NO;
 +}
 +
++// ---------- ripristino di una partita da /diario/ripristino.bin
++#define RIP_FILE "/diario/ripristino.bin"
++static RipFile *ripDati = nullptr;
++static uint8_t ripFase = 0;   // 0 da cercare, 1 domanda, 2 si', 3 fatto, 4 errore, 5 niente
++
++static void ripCerca() {
++  ripFase = 5;
++  if (!sdUsable() || !SD_MMC.exists(RIP_FILE)) return;
++  File f = SD_MMC.open(RIP_FILE, FILE_READ);
++  if (!f) return;
++  RipFile *r = (RipFile *)ps_malloc(sizeof(RipFile));
++  bool ok = r && f.size() == sizeof(RipFile) && sdLee(f, r, sizeof(RipFile)) == (int)sizeof(RipFile) && ripValido(*r);
++  f.close();
++  Serial.printf("[ripristino] file %s\n", ok ? "valido" : "non valido");
++  if (!ok) { free(r); return; }
++  ripDati = r;
++  ripFase = 1;
++}
++
++static bool ripAperto() { return ripFase >= 1 && ripFase <= 4; }
++
++static void ripTick() {
++  if (!ripFase && millis() > 2500) ripCerca();
++  if (ripFase != 2) return;
++  bool ok = ripApplica(pet, ripDati->d);
++  if (ok) {
++    // il file si mette da parte solo a salvataggio riuscito: cosi' non si ripete da solo
++    if (SD_MMC.exists("/diario/ripristino.fatto")) SD_MMC.remove("/diario/ripristino.fatto");
++    SD_MMC.rename(RIP_FILE, "/diario/ripristino.fatto");
++  }
++  Serial.printf("[ripristino] %s\n", ok ? "fatto" : "NON riuscito");
++  ripFase = ok ? 3 : 4;
++}
++
++static void ripRiga(const char *t, uint8_t s, int16_t y) { setSize(s); setCur(centerX(t, s), y); printT(t); }
++
++static void ripDisegna() {
++  drawDexSkin();
++  gfx->fillRoundRect(43, 108, 380, 250, 22, INK_K);
++  gfx->fillRoundRect(47, 112, 372, 242, 19, UI_WHITE);
++  gfx->setTextColor(UI_INK);
++  if (ripFase == 1) {
++    ripRiga("PARTITA TROVATA", 3, 132);
++    ripRiga("Vuoi ripristinarla?", 2, 178);
++    ripRiga("Quella di adesso", 2, 210);
++    ripRiga("verra' sostituita.", 2, 234);
++    redeBotao(77, 278, 148, 52, UI_BAR_BAD, UI_WHITE, "NO");
++    redeBotao(241, 278, 148, 52, UI_BAR_OK, UI_WHITE, "SI");
++  } else if (ripFase == 2) {
++    ripRiga("RIPRISTINO...", 3, 190);
++    ripRiga("Non spegnere", 2, 240);
++  } else {
++    ripRiga(ripFase == 3 ? "FATTO!" : "NON RIUSCITO", 3, 160);
++    ripRiga(ripFase == 3 ? "La partita e' tornata" : "Il file resta sulla SD", 2, 210);
++    redeBotao(159, 278, 148, 52, UI_BAR_OK, UI_WHITE, "RIAVVIA");
++  }
++  gfx->flush();
++}
++
++static bool ripMostrato = false;   // "Non spegnere" va disegnato PRIMA di lavorare
++static void ripTocco(int16_t x, int16_t y) {
++  if (y < 270 || y > 338) return;
++  if (ripFase == 1) {
++    if (x >= 241 && x <= 397) { sfxPlay(SFX_TAP); ripMostrato = false; ripFase = 2; }
++    else if (x >= 69 && x <= 225) { sfxPlay(SFX_DENY); free(ripDati); ripDati = nullptr; ripFase = 5; }
++  } else if (ripFase >= 3 && x >= 151 && x <= 315) {
++    ESP.restart();
++  }
++}
++
 +void telecomandoTick() {
++  if (ripFase != 2 || ripMostrato) ripTick();
++  if (ripAperto()) return;
 +  uint8_t tipo;
 +  uint16_t arg;
 +  uint32_t id;
@@ -2531,6 +2808,11 @@ index 0000000..7336dee
 +
 +// La richiesta di abbinamento, sopra a tutto: la conferma e' un dito sullo schermo.
 +bool telecomandoDisegna() {
++  if (ripAperto()) {
++    ripDisegna();
++    if (ripFase == 2) ripMostrato = true;
++    return true;
++  }
 +  if (!progressiAbbinaChiede()) return false;
 +  drawDexSkin();
 +  gfx->fillRoundRect(53, 128, 360, 210, 22, INK_K);
@@ -2546,6 +2828,7 @@ index 0000000..7336dee
 +}
 +
 +bool telecomandoTocco(int16_t x, int16_t y) {
++  if (ripAperto()) { ripTocco(x, y); return true; }
 +  if (!progressiAbbinaChiede()) return false;
 +  if (y >= 256 && y <= 322) {
 +    if (x >= 241 && x <= 397) { progressiAbbinaRisposta(true); sfxPlay(SFX_TAP); }
