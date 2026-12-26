@@ -1,5 +1,5 @@
 diff --git a/TamaPoke.ino b/TamaPoke.ino
-index eed0755..36f0abd 100644
+index eed0755..7d79a27 100644
 --- a/TamaPoke.ino
 +++ b/TamaPoke.ino
 @@ -26,6 +26,11 @@
@@ -19,7 +19,7 @@ index eed0755..36f0abd 100644
  // Version del firmware. Subir este numero en cada release (y manifest.json para
  // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
 -#define FW_VERSION "1.67"
-+#define FW_VERSION "1.67.12"
++#define FW_VERSION "1.67.13"
  
  // RGB de 8 bits al 565 del panel. Arriba del todo porque una macro es
  // texto: usada antes de esta linea, el compilador no la conoce.
@@ -29,7 +29,7 @@ index eed0755..36f0abd 100644
    trocaLoop();   // a troca entre placas (so faz algo com a tela aberta)
 +#ifdef ESP_PLATFORM
 +  progressiTick(now, !screenOff, FW_VERSION);  // progressi per l'app, via Bluetooth
-+  progressiNetTick(now, !bt.open && !trocaOpen, FW_VERSION);  // e via internet
++  progressiNetTick(now, !bt.open && !trocaOpen, bt.open && !bt.pvp && !trocaOpen, FW_VERSION);  // e via internet
 +  telecomandoTick();  // i comandi arrivati dall'app
 +  progressiFotoTick(now, gfx->getFramebuffer(), !screenOff, bt.open,
 +                     galleryOpen ? galleryDetail : 0);  // le istantanee
@@ -725,10 +725,10 @@ index 0000000..99d52c4
 +}
 diff --git a/progressi_dati.h b/progressi_dati.h
 new file mode 100644
-index 0000000..9d46505
+index 0000000..cb7c548
 --- /dev/null
 +++ b/progressi_dati.h
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,23 @@
 +#pragma once
 +// TamaPoke Diario: la "fotografia" dei progressi che l'app legge via Bluetooth.
 +// Solo lettura e nessuna dipendenza dalla radio: si prova anche sul PC.
@@ -744,6 +744,7 @@ index 0000000..9d46505
 +#define PROG_SQUADRA_LEN 170  // 2 + 6 * 28
 +#define PROG_OGG_LEN 238     // versione, ITEM_COUNT, 6 tenuti (per posto), 230 quantita'
 +#define PROG_VIAGGI_LEN 56    // avventura e Mega Spedizione in corso, vedi progressiViaggi()
++#define PROG_LOTTA_LEN 536   // lotta in corso, solo dal vivo: vedi telecomandoLotta()
 +#define PROG_DEX_LEN 387      // 129 registrati + 129 shiny + 129 visti
 +
 +void progressiStato(const Pet &p, uint32_t epoch, const char *fw, uint8_t out[PROG_STATO_LEN]);
@@ -964,10 +965,10 @@ index 0000000..7f51ed9
 +uint8_t *progressiFotoLeggi(uint16_t id, size_t *n);   // da liberare con free()
 diff --git a/progressi_net.cpp b/progressi_net.cpp
 new file mode 100644
-index 0000000..94328e9
+index 0000000..f2d177d
 --- /dev/null
 +++ b/progressi_net.cpp
-@@ -0,0 +1,545 @@
+@@ -0,0 +1,549 @@
 +#include "progressi_net.h"
 +
 +#include <HTTPClient.h>
@@ -1015,7 +1016,7 @@ index 0000000..94328e9
 +static struct { uint32_t id; uint8_t r; } fatti[6];
 +static volatile uint8_t nFatti = 0;
 +static uint32_t ultimoCmd = 0;              // non si esegue due volte, neanche dopo un riavvio
-+static volatile bool basta = false, dalVivo = false, vivoNuovo = false, telUsb = false;
++static volatile bool basta = false, dalVivo = false, vivoNuovo = false, telUsb = false, inLotta = false;
 +static uint32_t dito = 0, ascoltaDa = 0, vivoDa = 0;
 +static Fase fase = FERMO;
 +static bool caricato = false, subito = false;
@@ -1031,7 +1032,7 @@ index 0000000..94328e9
 +static uint16_t inviate = 0;
 +static volatile uint16_t tInviate = 0;
 +static uint8_t corpo[PROG_STATO_LEN + PROG_SQUADRA_LEN + PROG_DEX_LEN + PROG_OGG_LEN + PROG_VIAGGI_LEN];
-+static uint8_t vivo[sizeof(corpo)];
++static uint8_t vivo[sizeof(corpo) + PROG_LOTTA_LEN];
 +
 +// Gli aggiornamenti passano dallo stesso server dei progressi: da questa scheda si
 +// raggiunge di sicuro. Senza server configurato restano le pagine del sito.
@@ -1236,7 +1237,7 @@ index 0000000..94328e9
 +        cli.stop();
 +        if (con) vivoNuovo = true;
 +      }
-+      uint32_t t0 = millis(), quanto = c != 200 ? 2000UL * errori : dalVivo ? 1200 : telUsb ? 8000 : 3000;
++      uint32_t t0 = millis(), quanto = c != 200 ? 2000UL * errori : dalVivo ? (inLotta ? 500 : 1200) : telUsb ? 8000 : 3000;
 +      while (!basta && !ceduto && millis() - t0 < quanto && !(c == 200 && nFatti && millis() - t0 > 150))
 +        vTaskDelay(pdMS_TO_TICKS(50));
 +    }
@@ -1261,6 +1262,7 @@ index 0000000..94328e9
 +static void preparaVivo(const char *fw) {
 +  static uint8_t v[sizeof(vivo)];
 +  riempi(fw, v);
++  telecomandoLotta(v + sizeof(corpo));
 +  portENTER_CRITICAL(&telMux);
 +  memcpy(vivo, v, sizeof(v));
 +  vivoNuovo = true;
@@ -1362,7 +1364,10 @@ index 0000000..94328e9
 +  if (fase != FERMO) ceduto = true;
 +}
 +
-+void progressiNetTick(uint32_t ora, bool libero, const char *fw) {
++void progressiNetTick(uint32_t ora, bool libero, bool lotta, const char *fw) {
++  // una lotta non chiude l'ascolto se qui non c'e' nessuno: la sta giocando l'app
++  if (lotta && !vicino() && tel[0]) libero = true;
++  inLotta = lotta;
 +  if (fase == INVIA) {
 +    if (!finito) return;
 +    // appena mandati i progressi si resta collegati ad ascoltare, se e' il caso
@@ -1394,14 +1399,14 @@ index 0000000..94328e9
 +    if (WiFi.status() == WL_CONNECTED) senzaRete = 0;
 +    else if (!senzaRete) senzaRete = ora ? ora : 1;
 +    bool tempo = !telUsb && !dalVivo && !nCoda && !nFatti && millis() - ascoltaDa > ASCOLTO_BAT_MS;
-+    bool foto = progressiFotoTotale() > inviate;   // c'e' un'istantanea da consegnare
++    bool foto = !lotta && progressiFotoTotale() > inviate;   // c'e' un'istantanea da consegnare
 +    if (!libero || vicino() || tempo || (senzaRete && ora - senzaRete > 10000) ||
-+        (int32_t)(ora - prossimo) >= 0 || (foto && !nCoda && !nFatti && millis() - ascoltaDa > 4000)) {
++        (!lotta && (int32_t)(ora - prossimo) >= 0) || (foto && !nCoda && !nFatti && millis() - ascoltaDa > 4000)) {
 +      if (foto || (int32_t)(ora - prossimo) >= 0) subito = true;   // c'e' un invio da fare
 +      basta = true;
 +      return;
 +    }
-+    if (dalVivo ? (!vivoDa || millis() - vivoDa > 3000) : (nFatti && !vivoDa)) {
++    if (dalVivo ? (!vivoDa || millis() - vivoDa > (lotta ? 700 : 3000)) : (nFatti && !vivoDa)) {
 +      preparaVivo(fw);
 +      vivoDa = millis() | 1;
 +    }
@@ -1515,10 +1520,10 @@ index 0000000..94328e9
 +}
 diff --git a/progressi_net.h b/progressi_net.h
 new file mode 100644
-index 0000000..3e12934
+index 0000000..a53174d
 --- /dev/null
 +++ b/progressi_net.h
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,21 @@
 +#pragma once
 +// Invio dei progressi a un server personale, dal Wi-Fi di casa gia' salvato nel
 +// gioco. Accende il Wi-Fi, manda 943 byte in HTTPS e lo spegne.
@@ -1528,11 +1533,12 @@ index 0000000..3e12934
 +//   DIARIO ORA | DIARIO OFF
 +#include <Arduino.h>
 +
-+void progressiNetTick(uint32_t ora, bool libero, const char *fw);  // nel loop()
++void progressiNetTick(uint32_t ora, bool libero, bool lotta, const char *fw);  // nel loop()
 +void progressiTlsPronto();                    // memoria della connessione sicura in PSRAM
 +void progressiNetPresto();                    // c'e' una foto nuova: invia tra poco
 +void progressiNetCede();                      // un'altra parte del gioco vuole la radio
 +// Telecomando (solo dopo l'abbinamento confermato col dito sullo schermo).
++void telecomandoLotta(uint8_t *out);                               // telecomando.ino
 +void progressiNetDito();                                           // qualcuno sta toccando
 +bool progressiNetComando(uint32_t *id, uint8_t *tipo, uint16_t *arg);  // il prossimo da eseguire
 +void progressiNetFatto(uint32_t id, uint8_t esito);
@@ -1946,10 +1952,10 @@ index 67857af..7ff3f84 100644
  void atuSerial(const String &line) {
 diff --git a/telecomando.ino b/telecomando.ino
 new file mode 100644
-index 0000000..7336dee
+index 0000000..0b8c3ce
 --- /dev/null
 +++ b/telecomando.ino
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,351 @@
 +// Telecomando: i comandi arrivati dall'app via internet (progressi_net.cpp) si
 +// eseguono qui, nel loop() e con le stesse funzioni del tocco. Niente che faccia
 +// perdere un Pokemon: liberare, scambiare, salutare e cancellare restano sulla scheda.
@@ -1960,8 +1966,251 @@ index 0000000..7336dee
 +
 +enum : uint8_t { TR_OK = 0, TR_INUTILE = 1, TR_OCCUPATO = 2, TR_DORME = 3, TR_VIAGGIO = 4, TR_UOVO = 5, TR_NO = 7 };
 +
++// ---------- lotte. Le scelte passano da battleTap() e dalle altre funzioni del tocco:
++// turni, PP, esperienza e bottino restano quelli del gioco.
++enum : uint8_t { TL_NO = 0, TL_CORRE, TL_SCEGLI, TL_CAMBIO, TL_BALL, TL_VINTO, TL_MEDAGLIA, TL_ALTRO };
++static uint8_t telTurno = 0;      // sale a ogni nuova attesa: un comando vecchio non vale piu'
++static uint8_t telStato = TL_NO;
++static bool telBall = false;      // la Ball l'ha tirata l'app: si spinge da sola
++static uint32_t telSpinta = 0;
++static char telDetto[4][88];      // le ultime frasi della lotta
++static uint8_t telDettoN = 0;
++
++static uint8_t telFase() {
++  if (!bt.open) return TL_NO;
++  if (bt.dupla || bt.pvp) return TL_ALTRO;
++  switch (bt.phase) {
++    case BP_CHOOSE:
++    case BP_BAG: return TL_SCEGLI;
++    case BP_PARTY: return bt.mustSwitch ? TL_CAMBIO : TL_SCEGLI;
++    case BP_THROW: case BP_SUCK: case BP_WOBBLE: return TL_BALL;
++    case BP_WIN: return TL_VINTO;
++    case BP_BADGE: return TL_MEDAGLIA;
++  }
++  return TL_CORRE;
++}
++
++// copia senza spezzare una lettera accentata
++static void telTesto(char *out, size_t n, const char *s) {
++  size_t l = strlen(s);
++  if (l > n - 1) {
++    l = n - 1;
++    while (l && ((uint8_t)s[l] & 0xC0) == 0x80) l--;
++  }
++  memset(out, 0, n);
++  memcpy(out, s, l);
++}
++
++static void telDi(const char *s) {
++  static char ultimo[88] = "";
++  char t[88];
++  telTesto(t, sizeof(t), s);
++  if (!strcmp(t, ultimo)) return;
++  strcpy(ultimo, t);
++  if (!t[0]) return;
++  memcpy(telDetto[telDettoN % 4], t, sizeof(t));
++  telDettoN++;
++}
++
++static bool telDuoTr(int8_t t) { return t >= 0 && trainerDuo((uint8_t)t); }
++
++static uint8_t telParti(uint8_t tipo) {   // 20 erba, 28 allenatore della palestra, 29 capopalestra
++  if (!pet.canBattle()) return 8;         // troppo stanco o ferito
++  galleryOpen = cardOpen = clockOpen = mapOpen = rematchOpen = false;
++  feedMenuUntil = 0;
++  if (tipo == 20) {
++    if (!pet.wildWaiting()) {
++      uint32_t ora = millis();
++      if (!pet.huntReady(ora)) return TR_INUTILE;
++      if (!pet.hunt((uint8_t)(pet.lastSeenEpoch ? (pet.lastSeenEpoch / 3600) % 24 : 13), ora)) return TR_NO;
++    }
++    int16_t d = pet.wildDex;
++    uint16_t nv = pet.wildLevel;
++    bool sh = pet.wildShiny;
++    int8_t tr = pet.wildTrainer;
++    pet.wildClear();
++    // da lontano sempre uno contro uno: niente secondo selvatico ne' coppie
++    if (telDuoTr(tr)) { tr = (int8_t)trainerSorteia(false, (uint32_t)random(1000)); }
++    battleStart(d, nv, -1, sh, tr);
++  } else if (tipo == 28) {
++    if (pet.allGymsDone() || pet.gymTrainerNext() >= GYM_TRAINERS) return TR_NO;
++    const GymEntry &g = pet.gymHere();
++    uint8_t i = pet.gymTrainerNext();
++    int16_t d = gymTrainerSpecies(g.type, gymTrainerLevel(g, i));
++    if (d < 1) d = pet.pickWildSpecies((uint8_t)(pet.lastSeenEpoch ? (pet.lastSeenEpoch / 3600) % 24 : 13), true);
++    if (d < 1) return TR_NO;
++    battleStart(d, gymTrainerLevel(g, i), -1, false,
++                (int8_t)gymTrainerIdx(g.type, pet.region, pet.gymNext(), i), (int8_t)i);
++  } else {
++    if (!pet.gymReady()) return TR_NO;
++    const GymEntry &g = pet.gymHere();
++    battleStart(gymTeamAt(g, 0), gymLevelAt(g, 0), (int8_t)pet.gymNext());
++  }
++  return bt.open ? TR_OK : TR_NO;
++}
++
++// arg: byte basso = scelta, byte alto = turno a cui si riferisce
++static uint8_t telLotta(uint8_t tipo, uint16_t arg) {
++  const uint8_t f = telFase(), a = (uint8_t)arg;
++  if (f == TL_NO) return TR_INUTILE;
++  if (f == TL_ALTRO) return TR_OCCUPATO;
++  if ((arg >> 8) != telTurno) return 9;   // la lotta e' gia' andata avanti
++  if (tipo == 26) {
++    if (f != TL_VINTO && f != TL_MEDAGLIA) return 9;
++    battleTap(233, 233);
++    return TR_OK;
++  }
++  if (tipo == 22 && f == TL_CAMBIO) {
++    if (!btCanSend(a)) return TR_NO;
++    btPartyTap(233, BPTY_Y + a * BPTY_H + 10);
++    return TR_OK;
++  }
++  if (f != TL_SCEGLI) return 9;
++  // se sulla scheda era rimasta aperta la borsa o la squadra, si torna alla scelta
++  bt.phase = BP_CHOOSE;
++  bt.itemPick = 0;
++  Combatant &me = bt.b.side[BT_PLAYER];
++  if (tipo == 21) {
++    if (a >= me.nMoves) return TR_NO;
++    bool altri = false;
++    for (uint8_t i = 0; i < me.nMoves; i++) altri |= me.usesLeft[i] && !bt.b.slotBloqueado(BT_PLAYER, i);
++    if (altri && (!me.usesLeft[a] || bt.b.slotBloqueado(BT_PLAYER, a))) return TR_NO;
++    bt.sel = a;
++    battleTap(233, (BT_CARD_Y0 + BT_CARD_Y1) / 2);
++    return TR_OK;
++  }
++  if (tipo == 22) {
++    if (!btCanSend(a) || !bt.b.canSwitchOut(BT_PLAYER)) return TR_NO;
++    bt.phase = BP_PARTY;
++    btPartyTap(233, BPTY_Y + a * BPTY_H + 10);
++    return TR_OK;
++  }
++  if (tipo == 23) return btRunTap(BRUN_BTN_X, BRUN_BTN_Y) ? TR_OK : TR_NO;
++  if (tipo == 24) return btMegaTap(BMEG_BTN_X, BMEG_BTN_Y) ? TR_OK : TR_NO;
++  if (tipo == 25) {
++    if (!a || a >= ITEM_COUNT || !pet.bag[a] || ITEM_TBL[a].pocket != BP_BALL) return TR_NO;
++    if (bt.gym >= 0 || bt.trainer >= 0) return TR_NO;
++    telBall = true;
++    btThrowBall(a);
++    return TR_OK;
++  }
++  if (tipo >= 30 && tipo < 30 + TEAM_SLOTS) {   // strumento `a` sul posto tipo-30
++    const uint8_t posto = tipo - 30;
++    if (!a || a >= ITEM_COUNT || !pet.bag[a] || ITEM_TBL[a].pocket != BP_BATTLE) return TR_NO;
++    if (ITEM_TBL[a].use != IU_POKEMON && ITEM_TBL[a].use != IU_BATTLER) return TR_NO;
++    if (ITEM_TBL[a].use == IU_BATTLER && posto != bt.mySlot) return TR_NO;
++    if (!btItemEnSlot(a, posto, false)) return TR_INUTILE;
++    bt.itemPick = a;
++    bt.phase = BP_PARTY;
++    btItemPickTap(233, BPTY_Y + posto * BPTY_H + 10);
++    return TR_OK;
++  }
++  return TR_NO;
++}
++
++static void telMette16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
++
++static void telLato(uint8_t *p, const Combatant &c, bool mio) {
++  telMette16(p, (uint16_t)c.pareceDex());
++  telMette16(p + 2, c.level);
++  // del rivale solo la barra, come sullo schermo
++  telMette16(p + 4, mio ? c.hp : (uint16_t)(c.hpMax ? ((uint32_t)c.hp * 100 + c.hpMax - 1) / c.hpMax : 0));
++  telMette16(p + 6, mio ? c.hpMax : 100);
++  p[8] = c.status;
++  p[9] = c.shiny ? 1 : 0;
++}
++
++// Il blocco della lotta (PROG_LOTTA_LEN byte), letto da site/lotta.js.
++void telecomandoLotta(uint8_t *o) {
++  memset(o, 0, PROG_LOTTA_LEN);
++  const uint32_t ora = millis();
++  const uint8_t f = telFase();
++  o[0] = 1;
++  o[1] = f;
++  o[532] = telTurno;
++  o[526] = (pet.canBattle() ? 1 : 0) | (pet.huntReady(ora) ? 2 : 0) | (pet.wildWaiting() ? 4 : 0) |
++           (pet.pcWaiting(ora) ? 8 : 0) |
++           (!pet.allGymsDone() && pet.gymTrainerNext() < GYM_TRAINERS ? 16 : 0) | (pet.gymReady() ? 32 : 0);
++  telMette16(o + 527, pet.huntLeftS(ora));
++  o[529] = pet.gymTrainerNext();
++  o[530] = pet.gymHere().type;
++  o[531] = pet.badges;
++  if (f == TL_NO || f == TL_ALTRO) return;
++  const Combatant &me = bt.b.side[BT_PLAYER], &foe = bt.b.side[BT_FOE];
++  o[2] = (bt.b.canFlee() ? 1 : 0) | (bt.b.canMega(BT_PLAYER) >= 0 ? 2 : 0) |
++         (bt.gym >= 0 || bt.trainer >= 0 ? 4 : 0) | (bt.b.canSwitchOut(BT_PLAYER) ? 8 : 0) |
++         (bt.caught ? 16 : 0) | (bt.foeInBall ? 32 : 0);
++  o[3] = bt.foesLeft;
++  o[4] = bt.chance;
++  o[5] = bt.taps;
++  o[6] = bt.mySlot;
++  o[7] = bt.b.weather;
++  o[8] = bt.b.terrain;
++  o[9] = (uint8_t)(bt.gym + 1);
++  telLato(o + 10, me, true);
++  telLato(o + 20, foe, false);
++  for (uint8_t i = 0; i < 4 && i < me.nMoves; i++) {
++    const uint16_t mv = me.moves[i];
++    if (!mv || mv >= MOVE_COUNT) continue;
++    uint8_t *p = o + 30 + i * 6;
++    telMette16(p, mv);
++    p[2] = me.usesLeft[i];
++    p[3] = movePP(mv);
++    p[4] = MOVE_TBL[mv].type;
++    p[5] = (bt.b.slotBloqueado(BT_PLAYER, i) ? 1 : 0) | (MOVE_TBL[mv].power ? 2 : 0);
++    telTesto((char *)o + 54 + i * 20, 20, moveName(mv));
++  }
++  for (uint8_t i = 0; i < TEAM_SLOTS; i++) {
++    uint8_t *p = o + 134 + i * 5;
++    int16_t d = 0;
++    uint16_t lv = 0, hp = 0, mx = 0;
++    if (i == bt.mySlot) { d = me.dex; lv = me.level; hp = me.hp; mx = me.hpMax; }
++    else if (btIsMain(i)) { d = pet.speciesId; lv = pet.battleLevel(); hp = pet.hpLeft; mx = pet.maxHp(); }
++    else if (pet.team[i].used()) {
++      const StoredMon &m = pet.team[i];
++      d = m.species;
++      lv = Pet::levelOf(m);
++      hp = m.hpLeft;
++      mx = hpAtLevelForm(m.species, (uint8_t)lv, m.trHp, m.form);
++    }
++    if (d < 1) continue;
++    telMette16(p, (uint16_t)d);
++    p[2] = (uint8_t)(lv > 255 ? 255 : lv);
++    uint32_t pc = mx ? ((uint32_t)hp * 100 + mx - 1) / mx : 0;
++    p[3] = (uint8_t)(pc > 100 ? 100 : pc);
++    p[4] = (btCanSend(i) ? 1 : 0) | (i == bt.mySlot ? 2 : 0);
++  }
++  o[164] = telDettoN;
++  for (uint8_t i = 0; i < 4; i++) memcpy(o + 166 + i * 88, telDetto[i], 88);
++  o[518] = (uint8_t)bt.expWon; o[519] = (uint8_t)(bt.expWon >> 8);
++  o[520] = (uint8_t)(bt.expWon >> 16); o[521] = (uint8_t)(bt.expWon >> 24);
++  o[522] = bt.lvlWon;
++  o[523] = bt.loot[0];
++  o[524] = bt.loot[1];
++  o[525] = bt.b.winner == BT_PLAYER ? 1 : 0;
++}
++
++static void telLottaTick() {
++  const uint8_t f = telFase();
++  static bool era = false;
++  if (bt.open && !era) { telDettoN = 0; memset(telDetto, 0, sizeof(telDetto)); telBall = false; telDi(""); }
++  era = bt.open;
++  if (f != telStato) {
++    if (f >= TL_SCEGLI && f != TL_BALL && f != TL_ALTRO) telTurno++;
++    telStato = f;
++  }
++  if (!bt.open || f == TL_ALTRO) return;
++  if (f != TL_SCEGLI && f != TL_CAMBIO && f != TL_VINTO && f != TL_MEDAGLIA) telDi(bt.msg);
++  if (f != TL_BALL) { if (bt.phase == BP_CHOOSE) telBall = false; }
++  else if (telBall && bt.phase == BP_WOBBLE && millis() - telSpinta > 400) {
++    telSpinta = millis();        // da lontano nessuno puo' spingere: un ritmo tranquillo
++    btCaptureTap(233, 233);
++  }
++}
++
 +static uint8_t telEsegui(uint8_t tipo, uint16_t arg) {
 +  if (tipo == 10) { progressiFotoChiedi(); return TR_OK; }
++  if ((tipo >= 21 && tipo <= 27) || (tipo >= 30 && tipo <= 39)) return telLotta(tipo, arg);
 +  if (introOpen || pet.awaitingStarter() || trocaOpen || bt.open || atOpen || gymOpen || quizOpen ||
 +      kbOpen || choiceKind || apagarUntil || confirmUntil || determUntil || bathUntil ||
 +      pet.ceremony || pet.evolving() || atuPausaBicho())
@@ -1980,6 +2229,12 @@ index 0000000..7336dee
 +  }
 +  if (pet.sleeping) return TR_DORME;
 +  switch (tipo) {
++    case 20: case 28: case 29: return telParti(tipo);
++    case 11:   // l'infermiera, se e' sullo schermo
++      if (!pet.pcWaiting(millis())) return TR_INUTILE;
++      healCount = pet.healAll();
++      healUntil = millis() + 2200;
++      return TR_OK;
 +    case 1:
 +      if (arg > 2) return TR_NO;
 +      pet.feedBerry((uint8_t)arg);
@@ -2003,7 +2258,7 @@ index 0000000..7336dee
 +      return pet.useItem((uint8_t)arg) ? TR_OK : TR_INUTILE;
 +    }
 +    case 8:
-+      if (cardOpen || galleryOpen || clockOpen || mapOpen || rematchOpen) return TR_OCCUPATO;
++      galleryOpen = cardOpen = clockOpen = mapOpen = rematchOpen = false;   // nessuno la sta usando
 +      feedMenuUntil = 0;
 +      aventuraComeca();
 +      return pet.aventuraAtiva() ? TR_OK : TR_NO;
@@ -2012,6 +2267,7 @@ index 0000000..7336dee
 +}
 +
 +void telecomandoTick() {
++  telLottaTick();
 +  uint8_t tipo;
 +  uint16_t arg;
 +  uint32_t id;
