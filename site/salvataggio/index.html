@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Leggi il salvataggio</title>
+<link rel="stylesheet" href="../stile.css">
+<style>body{padding-bottom:50px}main{padding-top:28px}main ol{padding-left:22px}main li{margin:8px 0}section{border-top:1px solid var(--linea);margin-top:26px}.esito{border-left:4px solid var(--linea);background:var(--carta);padding:12px 16px;border-radius:0 12px 12px 0;margin-top:14px}.esito.bene{border-color:var(--ok)}.esito.male{border-color:var(--male)}</style></head>
+<body><main><h1>Leggi il salvataggio</h1>
+<p style="margin-top:8px">Legge la memoria del TamaPoke per recuperare una partita cancellata dal gioco. Non scrive e non cancella nulla. Serve Chrome o Edge sul computer.</p>
+<section><h2>1. Avvia in modalità di lettura</h2><p>Così il gioco non parte e non sovrascrive i dati vecchi.</p><ol><li>Il TamaPoke deve essere spento e scollegato.</li><li>Tieni premuto BOOT.</li><li>Senza lasciarlo, collega il cavo USB. Se non dà segni di vita, premi anche il tasto di accensione.</li><li>Dopo due secondi lascia BOOT. Lo schermo deve restare nero.</li></ol></section>
+<section><h2>2. Leggi</h2><p>Chiudi le altre pagine che usano la porta, poi scegli la scheda dall’elenco.</p><div class="gruppo"><button class="primario" id="vai">Leggi la memoria</button></div><div id="esito" class="esito" role="status" hidden></div></section>
+<section><h2>I due file</h2><p><b>memoria-tamapoke.json</b> contiene solo i dati del gioco: è quello da inviare.</p><p><b>memoria-completa-PRIVATA.bin</b> è la copia intera e contiene anche la password del Wi-Fi: tienila per te.</p></section>
+</main><script type="module" src="salvataggio.js"></script></body></html>

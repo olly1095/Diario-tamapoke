@@ -51,7 +51,7 @@ function aggiornaStato(){
 }
 
 // ---------- Bluetooth
-const VERSIONE='19';
+const VERSIONE='20';
 let passi=[];
 const passo=t=>{passi.push(new Date().toLocaleTimeString('it-IT')+' '+t);passi=passi.slice(-12);const d=$('#passi');if(d)d.textContent=passi.join('\n')};
 const entro=(p,ms,t)=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(Error('tempo scaduto: '+t)),ms))]);
@@ -434,9 +434,10 @@ document.addEventListener('click',async e=>{
     const x=await fetch(rete.u.replace(/foto$/,'recupero'),{headers:{Authorization:'Bearer '+rete.r},cache:'no-store'});
     if(!x.ok||!/json/.test(x.headers.get('Content-Type')||''))throw Error('Il server non ha risposto come previsto ('+x.status+').');
     const v=await x.json(),pr=v.filter(o=>!o.attuale);
-    if(!pr.length){avvisa('Sul server ci sono solo i dati di adesso.');return}
+    const vv=v.filter(o=>o.vivo);
+    if(!pr.length&&!vv.length){avvisa('Sul server ci sono solo i dati di adesso, e nessuna copia del telecomando.');return}
     const u=URL.createObjectURL(new Blob([JSON.stringify(v)],{type:'application/json'})),l=document.createElement('a');l.href=u;l.download='recupero-tamapoke.json';l.click();setTimeout(()=>URL.revokeObjectURL(u),5000);
-    avvisa('Trovata una partita precedente, dati del '+new Date(Math.max(...pr.map(o=>Math.max(o.t,o.vt||0)))).toLocaleString('it-IT',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+'. File salvato.');
+    avvisa((pr.length?'Trovata una partita precedente':'Trovata una copia del telecomando')+', dati del '+new Date(Math.max(...(pr.length?pr.map(o=>o.t):vv.map(o=>o.vt)))).toLocaleString('it-IT',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+'. File salvato.');
   }catch(e){avvisa(e instanceof TypeError?'Nessuna connessione al server.':e.message)}}
   if(a==='importa'){const i=document.createElement('input');i.type='file';i.accept='.json,application/json';i.onchange=async()=>{
     try{const d=JSON.parse(await i.files[0].text());if(d.v!==1||!d.foto?.p||!Array.isArray(d.allevati))throw 0;
